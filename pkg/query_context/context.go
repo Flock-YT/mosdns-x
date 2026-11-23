@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -102,6 +103,9 @@ type Context struct {
 	originalQuery *dns.Msg
 	id            uint32 // additional uint to distinguish duplicated msg
 	reqMeta       *RequestMeta
+	requestTag    string
+	replay        bool
+	queryTimeout  time.Duration
 
 	r     *dns.Msg
 	marks map[uint]struct{}
@@ -198,6 +202,57 @@ func (ctx *Context) StartTime() time.Time {
 	return ctx.startTime
 }
 
+// QueryTimeout returns the per-query deadline interval used for replay.
+func (ctx *Context) QueryTimeout() time.Duration {
+	if ctx.queryTimeout > 0 {
+		return ctx.queryTimeout
+	}
+	return 5 * time.Second
+}
+
+func (ctx *Context) SetQueryTimeout(timeout time.Duration) { ctx.queryTimeout = timeout }
+func (ctx *Context) IsReplay() bool                        { return ctx.replay }
+func (ctx *Context) ClearRequestTag()                      { ctx.requestTag = "" }
+func (ctx *Context) SetRequestTag(tag string)              { ctx.requestTag = tag }
+func (ctx *Context) GetRequestTag() string                 { return ctx.requestTag }
+func (ctx *Context) HasRequestTag() bool                   { return ctx.requestTag != "" }
+
+// CopyForReplay starts an independent query from the current request state.
+func (ctx *Context) CopyForReplay() *Context {
+	meta := *ctx.reqMeta
+	replay := &Context{startTime: time.Now(), q: copyReplayMsg(ctx.q), originalQuery: copyReplayMsg(ctx.originalQuery), id: atomic.AddUint32(&contextUid, 1), reqMeta: &meta, requestTag: ctx.requestTag, replay: true, queryTimeout: ctx.queryTimeout}
+	for m := range ctx.marks {
+		replay.AddMark(m)
+	}
+	return replay
+}
+
+func copyReplayMsg(msg *dns.Msg) *dns.Msg {
+	clone := msg.Copy()
+	// These EDNS option implementations share their backing slices after Copy.
+	for _, section := range [][]dns.RR{clone.Answer, clone.Ns, clone.Extra} {
+		for _, rr := range section {
+			opt, ok := rr.(*dns.OPT)
+			if !ok {
+				continue
+			}
+			for _, option := range opt.Option {
+				switch e := option.(type) {
+				case *dns.EDNS0_SUBNET:
+					e.Address = slices.Clone(e.Address)
+				case *dns.EDNS0_DAU:
+					e.AlgCode = slices.Clone(e.AlgCode)
+				case *dns.EDNS0_DHU:
+					e.AlgCode = slices.Clone(e.AlgCode)
+				case *dns.EDNS0_N3U:
+					e.AlgCode = slices.Clone(e.AlgCode)
+				}
+			}
+		}
+	}
+	return clone
+}
+
 // InfoField returns a zap.Field.
 // Just for convenience.
 func (ctx *Context) InfoField() zap.Field {
@@ -218,6 +273,9 @@ func (ctx *Context) CopyTo(d *Context) *Context {
 	d.originalQuery = ctx.originalQuery
 	d.reqMeta = ctx.reqMeta
 	d.id = ctx.id
+	d.requestTag = ctx.requestTag
+	d.replay = ctx.replay
+	d.queryTimeout = ctx.queryTimeout
 
 	if r := ctx.r; r != nil {
 		d.r = r.Copy()

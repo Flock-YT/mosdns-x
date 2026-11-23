@@ -20,8 +20,12 @@
 package mlog
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"os"
+	"sync"
+	"time"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -41,6 +45,8 @@ type LogConfig struct {
 	// OmitTime omits the time in log.
 	OmitTime bool `yaml:"omit_time"`
 
+	StorgeTime int64 `yaml:"storge_time"`
+
 	// parsed level
 	lvl zapcore.Level
 }
@@ -54,36 +60,52 @@ var (
 )
 
 func NewLogger(lc *LogConfig) (*zap.Logger, error) {
-	lvl, err := zapcore.ParseLevel(lc.Level)
-	if err != nil {
-		return nil, fmt.Errorf("invalid log level: %w", err)
-	}
-	lc.lvl = lvl
-
-	return newLoggerFromCfg(lc)
+	lg, _, err := NewLoggerWithClose(lc)
+	return lg, err
 }
 
-func newLoggerFromCfg(lc *LogConfig) (*zap.Logger, error) {
-	var out zapcore.WriteSyncer
-	if lf := lc.File; len(lf) > 0 {
-		f, _, err := zap.Open(lf)
+func NewLoggerWithClose(lc *LogConfig) (*zap.Logger, func() error, error) {
+	if lc == nil {
+		return nil, nil, errors.New("missing log configuration")
+	}
+	if lc.StorgeTime < 0 || lc.StorgeTime > math.MaxInt64/int64(time.Second) {
+		return nil, nil, errors.New("log.storge_time must be non-negative seconds and fit in a time.Duration")
+	}
+	if lc.StorgeTime > 0 && lc.OmitTime {
+		return nil, nil, errors.New("log.omit_time must be false when log.storge_time is enabled")
+	}
+	level, err := zapcore.ParseLevel(lc.Level)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid log level: %w", err)
+	}
+	lc.lvl = level
+	var out zapcore.WriteSyncer = stderr
+	closeOutput := func() error { return nil }
+	if lc.StorgeTime > 0 {
+		w, err := newRetentionWriter(lc.File, time.Duration(lc.StorgeTime)*time.Second)
 		if err != nil {
-			return nil, fmt.Errorf("open log file: %w", err)
+			return nil, nil, fmt.Errorf("open retained log file: %w", err)
+		}
+		out = w
+		closeOutput = w.Close
+	} else if lc.File != "" {
+		f, closeFile, err := zap.Open(lc.File)
+		if err != nil {
+			return nil, nil, fmt.Errorf("open log file: %w", err)
 		}
 		out = zapcore.Lock(f)
-	} else {
-		out = stderr
+		closeOutput = func() error { closeFile(); return nil }
 	}
-
+	closeLogger := sync.OnceValue(closeOutput)
 	ec := defaultEncoderConfig()
 	if lc.OmitTime {
 		ec.TimeKey = ""
 	}
 
 	if lc.Production {
-		return newLogger(zapcore.NewJSONEncoder, ec, lc.lvl, out), nil
+		return newLogger(zapcore.NewJSONEncoder, ec, lc.lvl, out), closeLogger, nil
 	}
-	return newLogger(zapcore.NewConsoleEncoder, ec, lc.lvl, out), nil
+	return newLogger(zapcore.NewConsoleEncoder, ec, lc.lvl, out), closeLogger, nil
 }
 
 func newLogger(

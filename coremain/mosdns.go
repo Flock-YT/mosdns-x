@@ -58,11 +58,12 @@ type Mosdns struct {
 }
 
 func RunMosdns(cfg *Config) error {
-	lg, err := mlog.NewLogger(&cfg.Log)
+	lg, closeLogger, err := mlog.NewLoggerWithClose(&cfg.Log)
 	if err != nil {
 		return fmt.Errorf("failed to init logger: %w", err)
 	}
 
+	defer closeLogger()
 	m := &Mosdns{
 		logger:      lg,
 		dataManager: data_provider.NewDataManager(),

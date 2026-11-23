@@ -111,6 +111,10 @@ func newConditionMatcher(lg *zap.Logger, s string, matchers map[string]Matcher) 
 		paramsPHPool: sync.Pool{},
 	}
 
+	s, matchers, err := compileRequestTagConditions(s, matchers)
+	if err != nil {
+		return nil, err
+	}
 	expr, err := govaluate.NewEvaluableExpression(s)
 	if err != nil {
 		return nil, err
@@ -120,6 +124,9 @@ func newConditionMatcher(lg *zap.Logger, s string, matchers map[string]Matcher) 
 	vs := expr.Vars()
 	for _, tag := range vs {
 		m := matchers[tag]
+		if tag == "query_have_tag" {
+			m = queryHaveTagMatcher{}
+		}
 		if m == nil {
 			return nil, fmt.Errorf("cannot find matcher %s", tag)
 		}

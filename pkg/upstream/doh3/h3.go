@@ -32,12 +32,11 @@ import (
 	"github.com/quic-go/quic-go/http3"
 
 	C "github.com/pmkol/mosdns-x/constant"
-	"github.com/pmkol/mosdns-x/pkg/pool"
+	"github.com/pmkol/mosdns-x/pkg/dnsutils"
+	"github.com/pmkol/mosdns-x/pkg/upstream/internal/dnshttp"
 )
 
 const dnsContentType = "application/dns-message"
-
-var bufPool = pool.NewBytesBufPool(65535)
 
 type Upstream struct {
 	url       *url.URL
@@ -51,12 +50,12 @@ func NewUpstream(url *url.URL, transport *http3.Transport) *Upstream {
 func (u *Upstream) ExchangeContext(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	q.Id = 0
-	wire, buf, err := pool.PackBuffer(q)
+	msg := *q
+	msg.Id = 0
+	wire, err := dnsutils.PackMsg(&msg, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer buf.Release()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.url.String(), bytes.NewReader(wire))
 	if err != nil {
 		return nil, err
@@ -75,17 +74,20 @@ func (u *Upstream) ExchangeContext(ctx context.Context, q *dns.Msg) (*dns.Msg, e
 	if contentType := res.Header.Get("Content-Type"); contentType != dnsContentType {
 		return nil, fmt.Errorf("unexpected content type: %s", contentType)
 	}
-	if contentLength := res.Header.Get("Content-Length"); contentLength != "" {
-		if length, err := strconv.Atoi(contentLength); err == nil && length == 0 {
-			return nil, fmt.Errorf("empty response")
+	sizeHint := res.ContentLength
+	if h := res.Header.Get("Content-Length"); h != "" {
+		if n, parseErr := strconv.ParseInt(h, 10, 64); parseErr == nil {
+			if n == 0 {
+				return nil, fmt.Errorf("empty response")
+			}
+			sizeHint = n
 		}
 	}
-	bb := bufPool.Get()
-	defer bufPool.Release(bb)
-	_, err = bb.ReadFrom(res.Body)
+	bb, err := dnshttp.ReadResponse(res.Body, sizeHint)
 	if err != nil {
 		return nil, err
 	}
+	defer bb.Release()
 	r := new(dns.Msg)
 	err = r.Unpack(bb.Bytes())
 	if err != nil {

@@ -20,8 +20,10 @@
 package tools
 
 import (
+	"fmt"
 	"strings"
 
+	"github.com/pmkol/mosdns-x/pkg/config_expand"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
@@ -75,7 +77,15 @@ func convCfg(in, out string) error {
 	if err := v.ReadInConfig(); err != nil {
 		return err
 	}
-	return v.SafeWriteConfigAs(out)
+	settings, err := config_expand.ExpandConfig(v.AllSettings())
+	if err != nil {
+		return fmt.Errorf("failed to expand config parameters: %w", err)
+	}
+	expanded := viper.New()
+	if err := expanded.MergeConfigMap(settings); err != nil {
+		return err
+	}
+	return expanded.SafeWriteConfigAs(out)
 }
 
 func genCfg(out string) error {
@@ -83,6 +93,7 @@ func genCfg(out string) error {
 log:
   level: info
   file: ""
+  storge_time: 0
 
 plugins:
   - tag: forward_google

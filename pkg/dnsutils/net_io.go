@@ -81,11 +81,12 @@ func ReadMsgFromTCP(c io.Reader) (*dns.Msg, int, error) {
 // WriteMsgToTCP packs and writes m to c in RFC 1035 format.
 // n represents how many bytes are written to c.
 func WriteMsgToTCP(c io.Writer, m *dns.Msg) (n int, err error) {
-	mRaw, buf, err := pool.PackBuffer(m)
+	buf := pool.GetBuf(m.Len())
+	defer buf.Release()
+	mRaw, err := PackMsg(m, buf.Bytes())
 	if err != nil {
 		return 0, err
 	}
-	defer buf.Release()
 	return WriteRawMsgToTCP(c, mRaw)
 }
 

@@ -27,6 +27,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/kardianos/service"
+	"github.com/pmkol/mosdns-x/pkg/config_expand"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"go.uber.org/zap"
@@ -139,6 +140,14 @@ func loadConfig(filePath string) (*Config, string, error) {
 		return nil, "", fmt.Errorf("failed to read config: %w", err)
 	}
 
+	settings, err := config_expand.ExpandConfig(v.AllSettings())
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to expand config parameters: %w", err)
+	}
+	expanded := viper.New()
+	if err := expanded.MergeConfigMap(settings); err != nil {
+		return nil, "", fmt.Errorf("failed to prepare expanded config: %w", err)
+	}
 	decoderOpt := func(cfg *mapstructure.DecoderConfig) {
 		cfg.ErrorUnused = true
 		cfg.TagName = "yaml"
@@ -146,7 +155,7 @@ func loadConfig(filePath string) (*Config, string, error) {
 	}
 
 	cfg := new(Config)
-	if err := v.Unmarshal(cfg, decoderOpt); err != nil {
+	if err := expanded.Unmarshal(cfg, decoderOpt); err != nil {
 		return nil, "", fmt.Errorf("failed to unmarshal config: %w", err)
 	}
 	return cfg, v.ConfigFileUsed(), nil

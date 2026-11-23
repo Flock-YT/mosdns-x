@@ -20,10 +20,14 @@
 package executable_seq
 
 import (
+	"context"
+	"encoding/csv"
 	"errors"
 	"fmt"
+	"github.com/pmkol/mosdns-x/pkg/query_context"
 	"reflect"
 	"strconv"
+	"strings"
 
 	"go.uber.org/zap"
 
@@ -69,11 +73,7 @@ func BuildExecutableLogicTree(
 		return rootNode, nil
 
 	case string:
-		exec := execs[v]
-		if exec == nil {
-			return nil, fmt.Errorf("can not find execuable %s", v)
-		}
-		return WrapExecutable(exec), nil
+		return buildExecutableCall(v, execs)
 
 	case map[string]interface{}:
 		switch {
@@ -189,4 +189,89 @@ func parseLBNodeFromMap(
 func hasKey(m map[string]interface{}, key string) bool {
 	_, ok := m[key]
 	return ok
+}
+
+type ArgumentedExecutable interface {
+	BindExecutableArgs([]string) (Executable, error)
+}
+
+func buildExecutableCall(command string, execs map[string]Executable) (ExecutableChainNode, error) {
+	if !strings.Contains(command, ",") {
+		exec := execs[command]
+		if exec == nil {
+			return nil, fmt.Errorf("can not find execuable %s", command)
+		}
+		return bindExecutable(command, exec, nil)
+	}
+	r := csv.NewReader(strings.NewReader(command))
+	r.TrimLeadingSpace = true
+	records, err := r.ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("invalid executable call %q: %w", command, err)
+	}
+	if len(records) != 1 || len(records[0]) == 0 {
+		return nil, fmt.Errorf("invalid executable call %q", command)
+	}
+	fields := records[0]
+	for i := range fields {
+		fields[i] = strings.TrimSpace(fields[i])
+	}
+	tag := fields[0]
+	if tag == "" {
+		return nil, fmt.Errorf("invalid executable call %q: empty tag", command)
+	}
+	exec := execs[tag]
+	if exec == nil {
+		return nil, fmt.Errorf("can not find execuable %s", tag)
+	}
+	return bindExecutable(tag, exec, fields[1:])
+}
+
+const requestTagPlaceholder = "{request.tag}"
+
+func bindExecutable(tag string, exec Executable, args []string) (ExecutableChainNode, error) {
+	binder, ok := exec.(ArgumentedExecutable)
+	if !ok {
+		if len(args) > 0 {
+			return nil, fmt.Errorf("execuable %s does not accept arguments", tag)
+		}
+		return WrapExecutable(exec), nil
+	}
+	bound, err := binder.BindExecutableArgs(args)
+	if err != nil {
+		return nil, fmt.Errorf("invalid arguments for execuable %s: %w", tag, err)
+	}
+	if bound == nil {
+		return nil, fmt.Errorf("execuable %s returned a nil bound executable", tag)
+	}
+	for _, arg := range args {
+		if strings.Contains(arg, requestTagPlaceholder) {
+			return WrapExecutable(&runtimeArgumentedExecutable{tag, binder, args}), nil
+		}
+	}
+	return WrapExecutable(bound), nil
+}
+
+type runtimeArgumentedExecutable struct {
+	tag       string
+	exec      ArgumentedExecutable
+	templates []string
+}
+
+func (e *runtimeArgumentedExecutable) Exec(ctx context.Context, q *query_context.Context, next ExecutableChainNode) error {
+	if !q.HasRequestTag() {
+		return fmt.Errorf("cannot resolve %s for execuable %s: request has no tag", requestTagPlaceholder, e.tag)
+	}
+	args := make([]string, len(e.templates))
+	for i, t := range e.templates {
+		args[i] = strings.ReplaceAll(t, requestTagPlaceholder, q.GetRequestTag())
+	}
+	bound, err := e.exec.BindExecutableArgs(args)
+	if err != nil {
+		return fmt.Errorf("invalid runtime arguments for execuable %s: %w", e.tag, err)
+	}
+	if bound == nil {
+		return fmt.Errorf("execuable %s returned a nil bound executable", e.tag)
+	}
+	return bound.Exec(ctx, q, next)
 }

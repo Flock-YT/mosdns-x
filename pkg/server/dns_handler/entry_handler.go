@@ -119,6 +119,7 @@ func (h *EntryHandler) ServeDNS(ctx context.Context, req *dns.Msg, meta *query_c
 
 	// exec entry
 	qCtx := query_context.NewContext(req, meta)
+	qCtx.SetQueryTimeout(h.opts.QueryTimeout)
 	err := h.opts.Entry.Exec(ctx, qCtx, nil)
 	respMsg := qCtx.R()
 	if err != nil {
