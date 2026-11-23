@@ -20,12 +20,14 @@
 package coremain
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/pprof"
 	"runtime"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -54,16 +56,26 @@ type Mosdns struct {
 
 	metricsReg *prometheus.Registry
 
-	sc *safe_close.SafeClose
+	plugins     []Plugin
+	queryMu     sync.Mutex
+	queryClosed bool
+	queryWG     sync.WaitGroup
+	sc          *safe_close.SafeClose
 }
 
-func RunMosdns(cfg *Config) error {
+func RunMosdns(cfg *Config) error { return runMosdns(context.Background(), cfg) }
+func runMosdns(ctx context.Context, cfg *Config) (retErr error) {
+	for i, p := range cfg.Plugins {
+		if p.Type == "query_matcher" && p.Tag == "query_have_tag" {
+			return fmt.Errorf("plugin #%d tag %q is reserved for the built-in query matcher", i, p.Tag)
+		}
+	}
 	lg, closeLogger, err := mlog.NewLoggerWithClose(&cfg.Log)
 	if err != nil {
 		return fmt.Errorf("failed to init logger: %w", err)
 	}
 
-	defer closeLogger()
+	defer func() { retErr = errors.Join(retErr, closeLogger()) }()
 	m := &Mosdns{
 		logger:      lg,
 		dataManager: data_provider.NewDataManager(),
@@ -74,6 +86,7 @@ func RunMosdns(cfg *Config) error {
 		sc:          safe_close.NewSafeClose(),
 	}
 
+	defer func() { retErr = errors.Join(retErr, m.shutdown()) }()
 	m.httpAPIMux.Handle("/metrics", promhttp.HandlerFor(m.metricsReg, promhttp.HandlerOpts{}))
 	m.httpAPIMux.HandleFunc("/debug/pprof/", pprof.Index)
 	m.httpAPIMux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
@@ -92,7 +105,7 @@ func RunMosdns(cfg *Config) error {
 		}
 		dupTag[dpc.Tag] = struct{}{}
 
-		dp, err := data_provider.NewDataProvider(lg, dpc)
+		dp, err := m.dataManager.NewDataProvider(lg, dpc)
 		if err != nil {
 			return fmt.Errorf("failed to init data provider %s, %w", dpc.Tag, err)
 		}
@@ -167,13 +180,40 @@ func RunMosdns(cfg *Config) error {
 		runtime.GC()
 		debug.FreeOSMemory()
 	})
-	<-m.sc.ReceiveCloseSignal()
-	m.sc.Done()
-	m.sc.CloseWait()
+	select {
+	case <-m.sc.ReceiveCloseSignal():
+	case <-ctx.Done():
+		m.sc.SendCloseSignal(nil)
+	}
 	return m.sc.Err()
 }
 
+func (m *Mosdns) shutdown() error {
+	m.queryMu.Lock()
+	m.queryClosed = true
+	m.queryMu.Unlock()
+	m.sc.SendCloseSignal(nil)
+	m.sc.Done()
+	m.sc.CloseWait()
+	m.queryWG.Wait()
+	var err error
+	for i := len(m.plugins) - 1; i >= 0; i-- {
+		err = errors.Join(err, m.plugins[i].Close())
+	}
+	m.dataManager.Close()
+	return err
+}
+func (m *Mosdns) beginQuery() bool {
+	m.queryMu.Lock()
+	defer m.queryMu.Unlock()
+	if m.queryClosed {
+		return false
+	}
+	m.queryWG.Add(1)
+	return true
+}
 func (m *Mosdns) addPlugin(p Plugin) {
+	m.plugins = append(m.plugins, p)
 	t := p.Tag()
 	if p, ok := p.(ExecutablePlugin); ok {
 		m.execs[t] = p

@@ -23,6 +23,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/miekg/dns"
+	"github.com/pmkol/mosdns-x/pkg/query_context"
 	"net"
 	"os"
 	"strings"
@@ -68,7 +70,7 @@ func (m *Mosdns) startServers(cfg *ServerConfig) error {
 	}
 
 	for _, lc := range cfg.Listeners {
-		if err := m.startServerListener(lc, dnsHandler); err != nil {
+		if err := m.startServerListener(lc, lifecycleHandler{m, dnsHandler}); err != nil {
 			return err
 		}
 	}
@@ -209,4 +211,17 @@ func (m *Mosdns) startServerListener(cfg *ServerListenerConfig, dnsHandler D.Han
 	})
 
 	return nil
+}
+
+type lifecycleHandler struct {
+	m       *Mosdns
+	handler D.Handler
+}
+
+func (h lifecycleHandler) ServeDNS(ctx context.Context, msg *dns.Msg, meta *query_context.RequestMeta) (*dns.Msg, error) {
+	if !h.m.beginQuery() {
+		return nil, errors.New("server is closing")
+	}
+	defer h.m.queryWG.Done()
+	return h.handler.ServeDNS(ctx, msg, meta)
 }

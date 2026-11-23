@@ -129,3 +129,17 @@ func (q *LRU[K, V]) Get(key K) (v V, ok bool) {
 func (q *LRU[K, V]) Len() int {
 	return q.l.Len()
 }
+
+func (q *LRU[K, V]) Peek(key K) (v V, ok bool) {
+	if e := q.m[key]; e != nil {
+		return e.Value.v, true
+	}
+	return
+}
+func (q *LRU[K, V]) Replace(key K, v V) bool {
+	if e := q.m[key]; e != nil {
+		e.Value.v = v
+		return true
+	}
+	return false
+}

@@ -48,13 +48,15 @@ var _ coremain.ExecutablePlugin = (*fastForward)(nil)
 
 type fastForward struct {
 	*coremain.BP
-	args *Args
+	args  *Args
+	smart *smartSelector
 
 	upstreamWrappers []bundled_upstream.Upstream
 	upstreamsCloser  []io.Closer
 }
 
 type Args struct {
+	Mode     string            `yaml:"mode"`
 	Upstream []*UpstreamConfig `yaml:"upstream"`
 	CA       []string          `yaml:"ca"`
 }
@@ -82,6 +84,9 @@ func Init(bp *coremain.BP, args interface{}) (p coremain.Plugin, err error) {
 }
 
 func newFastForward(bp *coremain.BP, args *Args) (*fastForward, error) {
+	if args.Mode != "" && args.Mode != "parallel" && args.Mode != "smart" {
+		return nil, fmt.Errorf("invalid fast_forward mode %q: want parallel or smart", args.Mode)
+	}
 	if len(args.Upstream) == 0 {
 		return nil, errors.New("no upstream is configured")
 	}
@@ -109,7 +114,7 @@ func newFastForward(bp *coremain.BP, args *Args) (*fastForward, error) {
 		if strings.HasPrefix(c.Addr, "udpme://") {
 			u := newUDPME(c.Addr[8:], c.Trusted)
 			f.upstreamWrappers = append(f.upstreamWrappers, u)
-			if i == 0 {
+			if i == 0 && args.Mode != "smart" {
 				u.trusted = true
 			}
 			continue
@@ -144,7 +149,7 @@ func newFastForward(bp *coremain.BP, args *Args) (*fastForward, error) {
 			u:       u,
 		}
 
-		if i == 0 { // Set first upstream as trusted upstream.
+		if i == 0 && args.Mode != "smart" { // Set first upstream as trusted upstream.
 			w.trusted = true
 		}
 
@@ -152,6 +157,9 @@ func newFastForward(bp *coremain.BP, args *Args) (*fastForward, error) {
 		f.upstreamsCloser = append(f.upstreamsCloser, u)
 	}
 
+	if args.Mode == "smart" {
+		f.smart = newSmartSelector(len(f.upstreamWrappers))
+	}
 	return f, nil
 }
 
@@ -162,8 +170,9 @@ type upstreamWrapper struct {
 }
 
 func (u *upstreamWrapper) Exchange(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
-	q.Compress = true
-	return u.u.ExchangeContext(ctx, q)
+	send := *q
+	send.Compress = true
+	return u.u.ExchangeContext(ctx, &send)
 }
 
 func (u *upstreamWrapper) Address() string {
@@ -187,7 +196,12 @@ func (f *fastForward) Exec(ctx context.Context, qCtx *query_context.Context, nex
 }
 
 func (f *fastForward) exec(ctx context.Context, qCtx *query_context.Context) (err error) {
-	r, err := bundled_upstream.ExchangeParallel(ctx, qCtx, f.upstreamWrappers, f.L())
+	var r *dns.Msg
+	if f.smart != nil {
+		r, err = f.exchangeSmart(ctx, qCtx)
+	} else {
+		r, err = bundled_upstream.ExchangeParallel(ctx, qCtx, f.upstreamWrappers, f.L())
+	}
 	if err != nil {
 		return err
 	}
@@ -195,6 +209,7 @@ func (f *fastForward) exec(ctx context.Context, qCtx *query_context.Context) (er
 	return nil
 }
 
+func (f *fastForward) Close() error { return f.Shutdown() }
 func (f *fastForward) Shutdown() error {
 	for _, u := range f.upstreamsCloser {
 		u.Close()

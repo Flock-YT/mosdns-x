@@ -173,6 +173,18 @@ func parseLBNodeFromMap(
 	execs map[string]Executable,
 	matchers map[string]Matcher,
 ) (ExecutableChainNode, error) {
+	found := false
+	for key, val := range m {
+		if strings.EqualFold(key, "smart_selection") {
+			if found {
+				return nil, fmt.Errorf("smart_selection must not be specified more than once")
+			}
+			found = true
+			if val != "chance" && val != "load" {
+				return nil, fmt.Errorf("smart_selection must be 'chance' or 'load'; omit it to use round robin")
+			}
+		}
+	}
 	conf := new(LBConfig)
 	err := utils.WeakDecode(m, conf)
 	if err != nil {

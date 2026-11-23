@@ -29,7 +29,7 @@ import (
 	"github.com/miekg/dns"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
-	"golang.org/x/sync/singleflight"
+	"sync"
 
 	"github.com/pmkol/mosdns-x/coremain"
 	"github.com/pmkol/mosdns-x/pkg/cache"
@@ -66,6 +66,10 @@ type Args struct {
 	RedisTimeout      int    `yaml:"redis_timeout"`
 	LazyCacheTTL      int    `yaml:"lazy_cache_ttl"`
 	LazyCacheReplyTTL int    `yaml:"lazy_cache_reply_ttl"`
+	QueryCache        bool   `yaml:"query_cache"`
+	ActiveSize        int    `yaml:"active_size"`
+	RenewInterval     int    `yaml:"renew_interval"`
+	MaxConcurrence    int    `yaml:"max_concurrence"`
 	CacheEverything   bool   `yaml:"cache_everything"`
 	CompressResp      bool   `yaml:"compress_resp"`
 	WhenHit           string `yaml:"when_hit"`
@@ -75,9 +79,17 @@ type cachePlugin struct {
 	*coremain.BP
 	args *Args
 
-	whenHit      executable_seq.Executable
-	backend      cache.Backend
-	lazyUpdateSF singleflight.Group
+	whenHit        executable_seq.Executable
+	backend        cache.Backend
+	refreshCtx     context.Context
+	refreshCancel  context.CancelFunc
+	refreshMu      sync.Mutex
+	refreshWG      sync.WaitGroup
+	inFlight       map[string]struct{}
+	periodicActive int
+	refreshClosed  bool
+	closeOnce      sync.Once
+	closeErr       error
 
 	queryTotal   prometheus.Counter
 	hitTotal     prometheus.Counter
@@ -90,6 +102,9 @@ func Init(bp *coremain.BP, args interface{}) (p coremain.Plugin, err error) {
 }
 
 func newCachePlugin(bp *coremain.BP, args *Args) (*cachePlugin, error) {
+	if err := validateRenewArgs(args); err != nil {
+		return nil, err
+	}
 	var c cache.Backend
 	if len(args.Redis) != 0 {
 		opt, err := redis.ParseURL(args.Redis)
@@ -109,6 +124,8 @@ func newCachePlugin(bp *coremain.BP, args *Args) (*cachePlugin, error) {
 			return nil, fmt.Errorf("failed to init redis cache, %w", err)
 		}
 		c = rc
+	} else if args.QueryCache {
+		c = mem_cache.NewRankedCache(args.Size, args.ActiveSize, 0)
 	} else {
 		c = mem_cache.NewMemCache(args.Size, 0)
 	}
@@ -122,7 +139,8 @@ func newCachePlugin(bp *coremain.BP, args *Args) (*cachePlugin, error) {
 		m := bp.M().GetExecutables()
 		whenHit = m[tag]
 		if whenHit == nil {
-			return nil, fmt.Errorf("cannot find exectable %s", tag)
+			_ = c.Close()
+			return nil, fmt.Errorf("cannot find executable %s", tag)
 		}
 	}
 
@@ -152,47 +170,63 @@ func newCachePlugin(bp *coremain.BP, args *Args) (*cachePlugin, error) {
 		}),
 	}
 	bp.GetMetricsReg().MustRegister(p.queryTotal, p.hitTotal, p.lazyHitTotal, p.size)
+	p.startBackground()
 	return p, nil
 }
 
 func (c *cachePlugin) Exec(ctx context.Context, qCtx *query_context.Context, next executable_seq.ExecutableChainNode) error {
+	started := time.Now()
 	c.queryTotal.Inc()
 	q := qCtx.Q()
-
-	msgKey, err := c.getMsgKey(q)
+	key, err := c.getMsgKey(q)
 	if err != nil {
 		c.L().Error("get msg key", qCtx.InfoField(), zap.Error(err))
 	}
-	if len(msgKey) == 0 { // skip cache
+	if key == "" {
 		return executable_seq.ExecChainNode(ctx, qCtx, next)
 	}
-
-	cachedResp, lazyHit, err := c.lookupCache(msgKey)
-	if err != nil {
-		c.L().Error("lookup cache", qCtx.InfoField(), zap.Error(err))
-	}
-	if lazyHit {
-		c.lazyHitTotal.Inc()
-		c.doLazyUpdate(msgKey, qCtx, next)
-	}
-	if cachedResp != nil { // cache hit
-		c.hitTotal.Inc()
-		cachedResp.Id = q.Id // change msg id
-		c.L().Debug("cache hit", qCtx.InfoField())
-		qCtx.SetResponse(cachedResp)
-		if c.whenHit != nil {
-			return c.whenHit.Exec(ctx, qCtx, nil)
+	access := !qCtx.IsReplay()
+	record, ok := c.readRecord(key, access)
+	if ok {
+		r, err := c.unpackCachedResponse(record.Value)
+		if err != nil {
+			c.L().Error("lookup cache", qCtx.InfoField(), zap.Error(err))
+		} else {
+			now := time.Now()
+			if access && c.args.LazyCacheTTL > 0 {
+				if t, ok := c.backend.(interface{ TouchExpiration(string, time.Time) bool }); ok {
+					t.TouchExpiration(key, now.Add(time.Duration(c.args.LazyCacheTTL)*time.Second))
+				}
+			}
+			lazy := !now.Before(record.StoredTime.Add(responseTTL(r)))
+			if !lazy || c.args.LazyCacheTTL > 0 {
+				if lazy {
+					dnsutils.SetTTL(r, uint32(c.args.LazyCacheReplyTTL))
+					c.lazyHitTotal.Inc()
+					if access {
+						c.startRefresh(record, &refreshReplay{query: qCtx.CopyForReplay(), next: next}, false)
+					}
+				} else {
+					dnsutils.SubtractTTL(r, uint32(max(0.0, now.Sub(record.StoredTime).Seconds())))
+				}
+				c.hitTotal.Inc()
+				r.Id = q.Id
+				qCtx.SetResponse(r)
+				if c.whenHit != nil {
+					return c.whenHit.Exec(ctx, qCtx, nil)
+				}
+				return nil
+			}
 		}
-		return nil
 	}
-
-	// cache miss, run the entry and try to store its response.
-	c.L().Debug("cache miss", qCtx.InfoField())
+	var replay *refreshReplay
+	if access && c.metadataEnabled() {
+		replay = &refreshReplay{query: qCtx.CopyForReplay(), next: next}
+	}
 	err = executable_seq.ExecChainNode(ctx, qCtx, next)
-	r := qCtx.R()
-	if r != nil {
-		if err := c.tryStoreMsg(msgKey, r); err != nil {
-			c.L().Error("cache store", qCtx.InfoField(), zap.Error(err))
+	if r := qCtx.R(); err == nil && r != nil && (access || c.args.LazyCacheTTL <= 0) {
+		if storeErr := c.storeResponse(key, r, replay, nil, time.Since(started)); storeErr != nil {
+			c.L().Error("cache store", qCtx.InfoField(), zap.Error(storeErr))
 		}
 	}
 	return err
@@ -212,117 +246,96 @@ func (c *cachePlugin) getMsgKey(q *dns.Msg) (string, error) {
 	return "", nil
 }
 
-// lookupCache returns the cached response. The ttl of returned msg will be changed properly.
-// Remember, caller must change the msg id.
-func (c *cachePlugin) lookupCache(msgKey string) (r *dns.Msg, lazyHit bool, err error) {
-	// lookup in cache
-	v, storedTime, _ := c.backend.Get(msgKey)
-
-	// cache hit
-	if v != nil {
-		if c.args.CompressResp {
-			decodeLen, err := snappy.DecodedLen(v)
-			if err != nil {
-				return nil, false, fmt.Errorf("snappy decode err: %w", err)
-			}
-			if decodeLen > dns.MaxMsgSize {
-				return nil, false, fmt.Errorf("invalid snappy data, not a dns msg, data len: %d", decodeLen)
-			}
-			decompressBuf := pool.GetBuf(decodeLen)
-			defer decompressBuf.Release()
-			v, err = snappy.Decode(decompressBuf.Bytes(), v)
-			if err != nil {
-				return nil, false, fmt.Errorf("snappy decode err: %w", err)
-			}
-		}
-		r = new(dns.Msg)
-		if err := r.Unpack(v); err != nil {
-			return nil, false, fmt.Errorf("failed to unpack cached data, %w", err)
-		}
-
-		var msgTTL time.Duration
-		if len(r.Answer) == 0 {
-			msgTTL = defaultEmptyAnswerTTL
-		} else {
-			msgTTL = time.Duration(dnsutils.GetMinimalTTL(r)) * time.Second
-		}
-
-		// not expired
-		if storedTime.Add(msgTTL).After(time.Now()) {
-			dnsutils.SubtractTTL(r, uint32(time.Since(storedTime).Seconds()))
-			return r, false, nil
-		}
-
-		// expired but lazy update enabled
-		if c.args.LazyCacheTTL > 0 {
-			// set the default ttl
-			dnsutils.SetTTL(r, uint32(c.args.LazyCacheReplyTTL))
-			return r, true, nil
-		}
-	}
-
-	// cache miss
-	return nil, false, nil
-}
-
-// doLazyUpdate starts a new goroutine to execute next node and update the cache in the background.
-// It has an inner singleflight.Group to de-duplicate same msgKey.
-func (c *cachePlugin) doLazyUpdate(msgKey string, qCtx *query_context.Context, next executable_seq.ExecutableChainNode) {
-	lazyQCtx := qCtx.Copy()
-	lazyUpdateFunc := func() (interface{}, error) {
-		c.L().Debug("start lazy cache update", lazyQCtx.InfoField())
-		defer c.lazyUpdateSF.Forget(msgKey)
-		lazyCtx, cancel := context.WithTimeout(context.Background(), defaultLazyUpdateTimeout)
-		defer cancel()
-
-		err := executable_seq.ExecChainNode(lazyCtx, lazyQCtx, next)
+func (c *cachePlugin) unpackCachedResponse(v []byte) (*dns.Msg, error) {
+	if c.args.CompressResp {
+		decodeLen, err := snappy.DecodedLen(v)
 		if err != nil {
-			c.L().Warn("failed to update lazy cache", lazyQCtx.InfoField(), zap.Error(err))
+			return nil, fmt.Errorf("snappy decode err: %w", err)
 		}
-
-		r := lazyQCtx.R()
-		if r != nil {
-			if err := c.tryStoreMsg(msgKey, r); err != nil {
-				c.L().Error("cache store", qCtx.InfoField(), zap.Error(err))
-			}
+		if decodeLen > dns.MaxMsgSize {
+			return nil, fmt.Errorf("invalid snappy data, not a dns msg, data len: %d", decodeLen)
 		}
-		c.L().Debug("lazy cache updated", lazyQCtx.InfoField())
-		return nil, nil
+		decompressBuf := pool.GetBuf(decodeLen)
+		defer decompressBuf.Release()
+		v, err = snappy.Decode(decompressBuf.Bytes(), v)
+		if err != nil {
+			return nil, fmt.Errorf("snappy decode err: %w", err)
+		}
 	}
-	c.lazyUpdateSF.DoChan(msgKey, lazyUpdateFunc) // DoChan won't block this goroutine
-}
+	r := new(dns.Msg)
+	if err := r.Unpack(v); err != nil {
+		return nil, fmt.Errorf("failed to unpack cached data, %w", err)
+	}
 
-// tryStoreMsg tries to store r to cache. If r should be cached.
-func (c *cachePlugin) tryStoreMsg(key string, r *dns.Msg) error {
-	if r.Rcode != dns.RcodeSuccess || r.Truncated != false {
+	return r, nil
+}
+func responseTTL(r *dns.Msg) time.Duration {
+	if len(r.Answer) == 0 {
+		return defaultEmptyAnswerTTL
+	}
+	return time.Duration(dnsutils.GetMinimalTTL(r)) * time.Second
+}
+func (c *cachePlugin) storeResponse(key string, r *dns.Msg, replay *refreshReplay, expected *mem_cache.Record, latency time.Duration) error {
+	if r.Rcode != dns.RcodeSuccess || r.Truncated {
 		return nil
 	}
-
-	v, err := r.Pack()
+	v, err := dnsutils.PackMsg(r, nil)
 	if err != nil {
 		return fmt.Errorf("failed to pack response msg, %w", err)
 	}
-
 	now := time.Now()
-	var expirationTime time.Time
+	var expiration time.Time
 	if c.args.LazyCacheTTL > 0 {
-		expirationTime = now.Add(time.Duration(c.args.LazyCacheTTL) * time.Second)
+		expiration = now.Add(time.Duration(c.args.LazyCacheTTL) * time.Second)
 	} else {
-		minTTL := dnsutils.GetMinimalTTL(r)
-		if minTTL == 0 {
+		ttl := dnsutils.GetMinimalTTL(r)
+		if ttl == 0 {
 			return nil
 		}
-		expirationTime = now.Add(time.Duration(minTTL) * time.Second)
+		expiration = now.Add(time.Duration(ttl) * time.Second)
 	}
 	if c.args.CompressResp {
-		compressBuf := pool.GetBuf(snappy.MaxEncodedLen(len(v)))
-		v = snappy.Encode(compressBuf.Bytes(), v)
-		defer compressBuf.Release()
+		buf := pool.GetBuf(snappy.MaxEncodedLen(len(v)))
+		defer buf.Release()
+		v = snappy.Encode(buf.Bytes(), v)
 	}
-	c.backend.Store(key, v, now, expirationTime)
+	var meta any
+	if replay != nil {
+		snapshot := *replay
+		snapshot.staleAt = now.Add(responseTTL(r))
+		meta = &snapshot
+	}
+	switch backend := c.backend.(type) {
+	case *mem_cache.RankedCache:
+		if expected != nil {
+			backend.ReplacePreservingExpirationWithLatency(key, expected.Version, v, now, meta, latency)
+		} else {
+			backend.StoreForAccessWithLatency(key, v, now, expiration, meta, latency)
+		}
+	case *mem_cache.MemCache:
+		if expected != nil {
+			backend.ReplacePreservingExpiration(key, expected.Version, v, now, meta)
+		} else {
+			backend.StoreForAccess(key, v, now, expiration, meta)
+		}
+	case *redis_cache.RedisCache:
+		if expected != nil {
+			backend.ReplacePreservingExpiration(key, expected.Value, expected.StoredTime, v, now)
+		} else {
+			backend.StoreForAccess(key, v, now, expiration)
+		}
+	}
 	return nil
 }
-
-func (c *cachePlugin) Shutdown() error {
-	return c.backend.Close()
+func (c *cachePlugin) Close() error {
+	c.closeOnce.Do(func() {
+		c.refreshMu.Lock()
+		c.refreshClosed = true
+		c.refreshCancel()
+		c.refreshMu.Unlock()
+		c.refreshWG.Wait()
+		c.closeErr = c.backend.Close()
+	})
+	return c.closeErr
 }
+func (c *cachePlugin) Shutdown() error { return c.Close() }

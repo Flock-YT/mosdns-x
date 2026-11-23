@@ -150,7 +150,8 @@ func (h *Upstream) Close() error {
 }
 
 func (h *Upstream) ExchangeContext(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
-	q.Id = 0
+	send := *q
+	send.Id = 0
 	var err error
 	for range 3 {
 		var conn *Conn
@@ -159,7 +160,7 @@ func (h *Upstream) ExchangeContext(ctx context.Context, q *dns.Msg) (*dns.Msg, e
 			return nil, err
 		}
 		var resp *dns.Msg
-		resp, err = exchangeMsg(ctx, conn, q)
+		resp, err = exchangeMsg(ctx, conn, &send)
 		if err == nil {
 			return resp, err
 		}

@@ -35,11 +35,14 @@ const (
 // It is safe for concurrent use.
 type MemCache struct {
 	closed           uint32
+	nextVer          atomic.Uint64
 	closeCleanerChan chan struct{}
 	lru              *concurrent_lru.ShardedLRU[*elem]
 }
 
 type elem struct {
+	version        uint64
+	metadata       any
 	v              []byte
 	storedTime     time.Time
 	expirationTime time.Time
@@ -90,25 +93,100 @@ func (c *MemCache) Get(key string) (v []byte, storedTime, expirationTime time.Ti
 }
 
 func (c *MemCache) Store(key string, v []byte, storedTime, expirationTime time.Time) {
+	c.StoreWithMetadata(key, v, storedTime, expirationTime, nil)
+}
+
+func (c *MemCache) StoreWithMetadata(key string, v []byte, stored, expiry time.Time, metadata any) {
+	if c.isClosed() || !time.Now().Before(expiry) {
+		return
+	}
+	c.lru.Add(key, &elem{v: append([]byte(nil), v...), storedTime: stored, expirationTime: expiry, version: c.nextVer.Add(1), metadata: metadata})
+}
+
+type Record struct {
+	Key                        string
+	Value                      []byte
+	StoredTime, ExpirationTime time.Time
+	Metadata                   any
+	Version                    uint64
+}
+
+func (e *elem) record(key string) Record {
+	return Record{key, e.v, e.storedTime, e.expirationTime, e.metadata, e.version}
+}
+func (c *MemCache) StoreForAccess(key string, v []byte, stored, expiration time.Time, metadata any) bool {
+	if c.isClosed() || !expiration.After(time.Now()) {
+		return false
+	}
+	copyValue := append([]byte(nil), v...)
+	return c.lru.AddOrUpdate(key, func(old *elem, ok bool) (*elem, bool) {
+		if c.isClosed() || !time.Now().Before(expiration) {
+			return nil, false
+		}
+		if ok && old.expirationTime.After(expiration) {
+			expiration = old.expirationTime
+		}
+		return &elem{v: copyValue, storedTime: stored, expirationTime: expiration, metadata: metadata, version: c.nextVer.Add(1)}, true
+	})
+}
+func (c *MemCache) PeekRecord(key string) (Record, bool) {
+	if !c.isClosed() {
+		if e, ok := c.lru.Peek(key); ok && time.Now().Before(e.expirationTime) {
+			return e.record(key), true
+		}
+	}
+	return Record{}, false
+}
+func (c *MemCache) GetRecord(key string) (Record, bool) {
+	if !c.isClosed() {
+		if e, ok := c.lru.Get(key); ok && time.Now().Before(e.expirationTime) {
+			return e.record(key), true
+		}
+	}
+	return Record{}, false
+}
+func (c *MemCache) Snapshot() []Record {
+	var result []Record
+	if !c.isClosed() {
+		now := time.Now()
+		c.lru.Clean(func(key string, e *elem) bool {
+			if e.expirationTime.After(now) {
+				result = append(result, e.record(key))
+			}
+			return false
+		})
+	}
+	return result
+}
+func (c *MemCache) TouchExpiration(key string, expiration time.Time) bool {
 	if c.isClosed() {
-		return
+		return false
 	}
-
-	now := time.Now()
-	if now.After(expirationTime) {
-		return
+	replacement := new(elem)
+	return c.lru.ReplaceIf(key, replacement, func(e *elem) bool {
+		if c.isClosed() || !time.Now().Before(e.expirationTime) {
+			return false
+		}
+		*replacement = *e
+		if expiration.After(e.expirationTime) {
+			replacement.expirationTime = expiration
+		}
+		return true
+	})
+}
+func (c *MemCache) ReplacePreservingExpiration(key string, version uint64, v []byte, stored time.Time, metadata any) bool {
+	if c.isClosed() {
+		return false
 	}
-
-	buf := make([]byte, len(v))
-	copy(buf, v)
-
-	e := &elem{
-		v:              buf,
-		storedTime:     storedTime,
-		expirationTime: expirationTime,
-	}
-	c.lru.Add(key, e)
-	return
+	replacement := &elem{v: append([]byte(nil), v...), storedTime: stored, metadata: metadata}
+	return c.lru.ReplaceIf(key, replacement, func(e *elem) bool {
+		if c.isClosed() || e.version != version || !time.Now().Before(e.expirationTime) {
+			return false
+		}
+		replacement.expirationTime = e.expirationTime
+		replacement.version = c.nextVer.Add(1)
+		return true
+	})
 }
 
 func (c *MemCache) startCleaner(interval time.Duration) {

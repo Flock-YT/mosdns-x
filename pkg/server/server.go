@@ -127,14 +127,15 @@ func (s *Server) trackCloser(c io.Closer, add bool) bool {
 // Close closes the Server and all its inner listeners.
 func (s *Server) Close() {
 	s.m.Lock()
-	defer s.m.Unlock()
-
 	if s.closed {
+		s.m.Unlock()
 		return
 	}
-
 	s.closed = true
-	for closer := range s.closerTracker {
-		closer.Close()
+	closers := s.closerTracker
+	s.closerTracker = nil
+	s.m.Unlock()
+	for c := range closers {
+		c.Close()
 	}
 }

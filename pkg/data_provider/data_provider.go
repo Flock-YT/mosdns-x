@@ -20,20 +20,18 @@
 package data_provider
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sync"
-	"time"
 
-	"github.com/fsnotify/fsnotify"
 	"go.uber.org/zap"
-
-	"github.com/pmkol/mosdns-x/pkg/safe_close"
 )
 
 type DataManager struct {
-	pm sync.RWMutex
-	ps map[string]*DataProvider
+	pm      sync.RWMutex
+	ps      map[string]*DataProvider
+	watcher *sharedFileWatcher
 }
 
 type DataListener interface {
@@ -42,7 +40,7 @@ type DataListener interface {
 
 func NewDataManager() *DataManager {
 	return &DataManager{
-		ps: make(map[string]*DataProvider),
+		ps: make(map[string]*DataProvider), watcher: newSharedFileWatcher(),
 	}
 }
 
@@ -72,40 +70,50 @@ type DataProvider struct {
 	lm        sync.Mutex
 	listeners map[DataListener]struct{}
 
-	sc *safe_close.SafeClose
+	closed      bool
+	watcher     *sharedFileWatcher
+	watchPath   string
+	ownsWatcher bool
+	closeOnce   sync.Once
 }
 
 func NewDataProvider(lg *zap.Logger, cfg DataProviderConfig) (*DataProvider, error) {
-	dp := new(DataProvider)
-	dp.logger = lg
-	dp.file = cfg.File
-	dp.autoReload = cfg.AutoReload
-
-	dp.sc = safe_close.NewSafeClose()
-
-	if err := dp.init(); err != nil {
+	return newDataProvider(lg, cfg, newSharedFileWatcher(), true)
+}
+func (m *DataManager) NewDataProvider(lg *zap.Logger, cfg DataProviderConfig) (*DataProvider, error) {
+	return newDataProvider(lg, cfg, m.watcher, false)
+}
+func newDataProvider(lg *zap.Logger, cfg DataProviderConfig, w *sharedFileWatcher, owns bool) (*DataProvider, error) {
+	if lg == nil {
+		lg = zap.NewNop()
+	}
+	p := &DataProvider{logger: lg, file: cfg.File, autoReload: cfg.AutoReload, watcher: w, ownsWatcher: owns}
+	if _, err := p.GetData(); err != nil {
 		return nil, err
 	}
-	return dp, nil
-}
-
-func (ds *DataProvider) init() error {
-	_, err := ds.loadFromDisk()
-	if err != nil {
-		return err
-	}
-
-	if ds.autoReload {
-		if err := ds.startFsWatcher(); err != nil {
-			return fmt.Errorf("failed to start fs watcher, %w", err)
+	if cfg.AutoReload {
+		if err := w.Add(p); err != nil {
+			if owns {
+				w.Close()
+			}
+			return nil, fmt.Errorf("failed to start fs watcher, %w", err)
 		}
 	}
-	return nil
+	return p, nil
 }
-
 func (ds *DataProvider) Close() {
-	ds.sc.Done()
-	ds.sc.CloseWait()
+	ds.closeOnce.Do(func() {
+		ds.lm.Lock()
+		ds.closed = true
+		ds.listeners = nil
+		ds.lm.Unlock()
+		if ds.autoReload {
+			ds.watcher.Remove(ds)
+		}
+		if ds.ownsWatcher {
+			ds.watcher.Close()
+		}
+	})
 }
 
 // LoadAndAddListener loads the DataListener, returns any error that occurs, and
@@ -121,6 +129,10 @@ func (ds *DataProvider) LoadAndAddListener(l DataListener) error {
 	}
 
 	ds.lm.Lock()
+	if ds.closed {
+		ds.lm.Unlock()
+		return errors.New("data provider is closed")
+	}
 	if ds.listeners == nil {
 		ds.listeners = make(map[DataListener]struct{})
 	}
@@ -158,97 +170,13 @@ func (ds *DataProvider) pushData(newData []byte) {
 	}
 }
 
-func (ds *DataProvider) loadFromDisk() ([]byte, error) {
-	return os.ReadFile(ds.file)
-}
-
-func (ds *DataProvider) startFsWatcher() error {
-	w, err := fsnotify.NewWatcher()
-	if err != nil {
-		return err
+func (m *DataManager) Close() {
+	m.pm.Lock()
+	providers := m.ps
+	m.ps = make(map[string]*DataProvider)
+	m.pm.Unlock()
+	m.watcher.Close()
+	for _, p := range providers {
+		p.Close()
 	}
-	if err := w.Add(ds.file); err != nil {
-		return err
-	}
-
-	go func() {
-		defer w.Close()
-
-		var delayReloadTimer *time.Timer
-		for {
-			select {
-			case e, ok := <-w.Events:
-				if !ok {
-					if delayReloadTimer != nil {
-						delayReloadTimer.Stop()
-						delayReloadTimer = nil
-					}
-					return
-				}
-				ds.logger.Info(
-					"fs event",
-					zap.Stringer("event", e.Op),
-					zap.String("file", e.Name),
-				)
-
-				if delayReloadTimer != nil {
-					delayReloadTimer.Reset(time.Second)
-				} else {
-					delayReloadTimer = time.AfterFunc(time.Second, func() {
-						if hasOp(e, fsnotify.Remove) {
-							_ = w.Remove(ds.file)
-							if err := w.Add(ds.file); err != nil {
-								ds.logger.Error(
-									"failed to re-watch file, auto reload may not work anymore",
-									zap.String("file", ds.file),
-									zap.Error(err),
-								)
-							}
-						}
-
-						ds.logger.Info(
-							"reloading file",
-							zap.String("file", ds.file),
-						)
-						if v, err := ds.loadFromDisk(); err != nil {
-							ds.logger.Error(
-								"failed to reload file",
-								zap.String("file", ds.file),
-								zap.Error(err),
-							)
-						} else {
-							ds.logger.Info(
-								"file reloaded",
-								zap.String("file", ds.file),
-							)
-							ds.pushData(v)
-						}
-
-						delayReloadTimer = nil
-					})
-				}
-
-			case err, ok := <-w.Errors:
-				if delayReloadTimer != nil {
-					delayReloadTimer.Stop()
-					delayReloadTimer = nil
-				}
-				if !ok {
-					return
-				}
-				ds.logger.Error("fs notify error", zap.Error(err))
-			case <-ds.sc.ReceiveCloseSignal():
-				if delayReloadTimer != nil {
-					delayReloadTimer.Stop()
-					delayReloadTimer = nil
-				}
-				return
-			}
-		}
-	}()
-	return nil
-}
-
-func hasOp(e fsnotify.Event, op fsnotify.Op) bool {
-	return e.Op&op == op
 }

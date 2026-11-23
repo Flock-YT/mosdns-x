@@ -255,7 +255,7 @@ func (w *retentionWriter) compact(now time.Time) error {
 	if !os.SameFile(orig, fi) || orig.Size() != fi.Size() || !orig.ModTime().Equal(fi.ModTime()) {
 		return errors.New("log file changed during compaction; refusing to replace it")
 	}
-	if err := os.Rename(tmp.Name(), w.path); err != nil {
+	if err := replaceLogFile(tmp.Name(), w.path); err != nil {
 		return err
 	}
 	if err := w.ensureCurrent(); err != nil {

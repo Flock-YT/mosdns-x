@@ -141,3 +141,32 @@ func (c *ConcurrentLRU[K, V]) Len() int {
 
 	return c.lru.Len()
 }
+
+func (c *ConcurrentLRU[K, V]) Peek(key K) (V, bool) {
+	c.Lock()
+	defer c.Unlock()
+	return c.lru.Peek(key)
+}
+func (c *ShardedLRU[V]) Peek(key string) (V, bool) { return c.getShard(key).Peek(key) }
+func (c *ConcurrentLRU[K, V]) ReplaceIf(key K, v V, match func(V) bool) bool {
+	c.Lock()
+	defer c.Unlock()
+	current, ok := c.lru.Peek(key)
+	return ok && match(current) && c.lru.Replace(key, v)
+}
+func (c *ShardedLRU[V]) ReplaceIf(key string, v V, match func(V) bool) bool {
+	return c.getShard(key).ReplaceIf(key, v, match)
+}
+func (c *ConcurrentLRU[K, V]) AddOrUpdate(key K, update func(V, bool) (V, bool)) bool {
+	c.Lock()
+	defer c.Unlock()
+	old, ok := c.lru.Peek(key)
+	v, store := update(old, ok)
+	if store {
+		c.lru.Add(key, v)
+	}
+	return store
+}
+func (c *ShardedLRU[V]) AddOrUpdate(key string, update func(V, bool) (V, bool)) bool {
+	return c.getShard(key).AddOrUpdate(key, update)
+}
