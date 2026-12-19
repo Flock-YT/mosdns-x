@@ -5,7 +5,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, MarkPointComponent, MarkLineComponent } from 'echarts/components'
 import type { Point } from '../api'
-import { date, num, span, time } from '../format'
+import { bucketBounds, date, num, span, time } from '../format'
 import { dark } from '../theme'
 import { setCustom, interval } from '../state'
 
@@ -19,7 +19,7 @@ let chart: ECharts | undefined
 let observer: ResizeObserver | undefined
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 function bound(i: number) {
-  return [Math.max(interval.value.from, props.data[i].time), Math.min(interval.value.to, props.data[i+1]?.time || interval.value.to)] as const
+  return bucketBounds(props.data, i, interval.value)
 }
 function draw() {
   if (!chart) return

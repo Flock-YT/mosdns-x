@@ -338,3 +338,45 @@ func TestStatisticsEndpoints(t *testing.T) {
 	b = login(t, c, testPassword)
 	require.JSONEq(t, `{"logDays":1,"statsDays":60,"logEnabled":false}`, b.send(t, "GET", "settings", "", 200).Body.String())
 }
+
+func TestCombinedClientPatchAudit(t *testing.T) {
+	c, _ := setup(t)
+	defer c.Close()
+	b := login(t, c, testPassword)
+	pc, token := b.issue(t, "clients", `{"name":"原电脑"}`)
+	for _, change := range []struct{ patch, from, to string }{
+		{`{"name":"客厅电脑","enabled":false}`, "原电脑", "客厅电脑"},
+		{`{"name":"办公电脑","enabled":true}`, "客厅电脑", "办公电脑"},
+	} {
+		b.send(t, "PATCH", "clients/"+pc.ID, change.patch, 200)
+		w := b.send(t, "GET", "audit", "", 200)
+		var data struct{ Entries []auditEntry }
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &data))
+		require.NotEmpty(t, data.Entries)
+		detail := data.Entries[0].Detail
+		for _, part := range []string{pc.ID, change.from, change.to, "停用", "启用"} {
+			require.Contains(t, detail, part)
+		}
+		require.NotContains(t, w.Body.String(), token)
+	}
+}
+
+func TestLogsIncludeWriteFailureEvenWhenEmpty(t *testing.T) {
+	c, dir := setup(t)
+	defer c.Close()
+	b := login(t, c, testPassword)
+	require.NoError(t, os.Remove(filepath.Join(dir, "statistics", "logs")))
+	now := time.Now()
+	c.Stats().Record(dnsstats.Event{Time: now, ClientID: "client", Domain: "hidden.test", Type: "A", Protocol: "DoH", RCode: "NOERROR"})
+	for _, query := range []string{fmt.Sprintf("from=%d&to=%d", now.Unix()-1, now.Unix()+1), "from=1&to=2"} {
+		w := b.send(t, "GET", "logs?"+query, "", 200)
+		var page dnsstats.LogPage
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+		require.Empty(t, page.Items)
+		require.EqualValues(t, 1, page.Storage.Dropped)
+		require.NotZero(t, page.Storage.LastDrop)
+		require.Contains(t, page.Storage.LastError, "明细写入失败")
+		require.NotContains(t, w.Body.String(), dir)
+		require.NotContains(t, w.Body.String(), "hidden.test")
+	}
+}

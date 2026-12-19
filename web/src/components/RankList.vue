@@ -35,7 +35,7 @@ function choose(name:string) {
         <Check v-if="selected===entry.name" :size="16"/><ChevronRight v-else :size="16" />
       </button>
     </div>
-    <Empty v-else :icon="ChartNoAxesColumn" title="暂无排行数据" hint="可换个时段或调整筛选条件。" />
+    <Empty v-else :icon="ChartNoAxesColumn" title="暂无排行数据" />
   </section>
 </template>
 <style scoped>

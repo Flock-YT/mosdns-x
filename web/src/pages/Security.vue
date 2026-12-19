@@ -2,8 +2,8 @@
 import { defineAsyncComponent, computed, ref, watch, onBeforeUnmount } from 'vue'
 import { ShieldCheck, ShieldX, TriangleAlert, ClipboardList, Activity } from '@lucide/vue'
 import { api, errorText, type Audit } from '../api'
-import { summary, refreshVersion } from '../state'
-import { num, stamp, span } from '../format'
+import { interval, summary, refreshVersion } from '../state'
+import { bucketBounds, num, stamp, span } from '../format'
 import Empty from '../components/Empty.vue'
 
 const Trend = defineAsyncComponent(() => import('../components/Trend.vue'))
@@ -15,7 +15,8 @@ const visible = ref(10)
 const outliers = computed(() => {
   const trend = data.value.trend
   const avg = data.value.total/trend.length
-  return trend.filter(p=>p.total>=10 && p.total>=avg*3).sort((a,b)=>b.total-a.total).slice(0,5)
+  return trend.map((p,i)=>({ ...p, bounds: bucketBounds(trend,i,interval.value) }))
+    .filter(p=>p.total>=10 && p.total>=avg*3).sort((a,b)=>b.total-a.total).slice(0,5)
 })
 const abort = new AbortController()
 let seq=0
@@ -40,19 +41,21 @@ onBeforeUnmount(()=>abort.abort())
     <section class="panel">
       <h2 class="panel-title">授权拒绝趋势</h2>
       <Trend v-if="data.rejected" :data="data.trend" kind="rejected"/>
-      <Empty v-else title="此时段没有授权拒绝" :icon="ShieldCheck" hint="无效凭证、已停用或缺少凭证的访问会计入此处。"/>
+      <Empty v-else title="此时段没有授权拒绝" :icon="ShieldCheck"/>
     </section>
     <section class="panel">
-      <div class="row panel-title"><Activity/><h2>高频查询时段</h2></div>
-      <p class="small">按全部客户端统计，列出达到时段均值 3 倍且至少有 10 次查询的前 5 个时间段。</p>
+      <div class="split panel-title">
+        <div class="row"><Activity/><h2>高频查询时段</h2></div>
+        <small>≥ 3 倍均值 · ≥ 10 次 · 前 5 名</small>
+      </div>
       <div class="split item" v-for="p in outliers" :key="p.time">
-        <span>{{ span(p.time,p.time + data.trend[1].time-data.trend[0].time) }}</span>
+        <span>{{ span(...p.bounds) }}</span>
         <b>{{ num(p.total) }} 次</b>
       </div>
       <div class="item" v-if="!outliers.length">未发现显著的查询高峰</div>
     </section>
     <section class="panel">
-      <div class="split panel-title"><div class="row"><ClipboardList/><h2>管理操作记录</h2></div><small>最近操作 · 不受时段筛选影响</small></div>
+      <div class="split panel-title"><div class="row"><ClipboardList/><h2>管理操作记录</h2></div><small>全部时段</small></div>
       <p v-if="error" role="alert" class="red-text">{{ error }}</p>
       <p v-else-if="loading" role="status">正在读取操作记录…</p>
       <p v-else-if="!audit.length">暂无操作记录</p>

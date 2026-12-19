@@ -5,6 +5,7 @@ const now = () => Math.floor(Date.now()/1000)
 const start = now()
 const day = 86400
 const publicURL = 'https://dns.example.invalid/dns-query'
+const storage = {bytes:17659800,freeBytes:28041894424,dropped:0,lastError:'',lastDrop:0}
 export const session = shallowRef(null)
 export const booting = ref(true)
 export const bootError = ref('')
@@ -62,7 +63,7 @@ function query(params, logs) {
     (!domain || (domain.startsWith('=') ? e.domain===domain.slice(1) : e.domain.includes(domain))))
   if(logs) {
     const i=Number(params.get('cursor'))||0
-    return {items:rows.slice(i,i+50), nextCursor:i+50<rows.length?String(i+50):''}
+    return {items:rows.slice(i,i+50), nextCursor:i+50<rows.length?String(i+50):'', storage}
   }
   const len=to-from
   const step=len<=7200?60:len<=day?600:len<=7*day?3600:len<=31*day?21600:Math.ceil(len/(180*day))*day
@@ -90,7 +91,7 @@ function query(params, logs) {
     total:rows.length,active:Object.keys(groups.clients).length,failed:groups.rcodes.SERVFAIL||0,
     avgMs:sum/(rows.length||1),malformed:Math.floor(rejected/11),
     p95Ms:rows.map(e=>e.latencyMs).sort((a,b)=>a-b)[Math.floor(rows.length*.95)]||0,
-    storage:{bytes:17659800,freeBytes:28041894424,dropped:0,lastError:'',lastDrop:0},
+    storage,
     caches:[{name:'_default_cache',queries:all.length,hits:Math.round(all.length*.68),lazyHits:Math.round(all.length*.006)}],
   }
   for(const [group,counts] of Object.entries(groups)){

@@ -5,11 +5,13 @@ import { api, errorText, type LogPage, type LogItem } from '../api'
 import { clients, selectedClient, selectedDomain, clearFilters, clientMap, clientName, go, queryString, refreshVersion, interval, failureLogs, page } from '../state'
 import { ms, stamp } from '../format'
 import Empty from '../components/Empty.vue'
+import StorageNotice from '../components/StorageNotice.vue'
 
 const domain = ref('')
 const type = ref('')
 const code = ref(failureLogs.value ? 'SERVFAIL' : '')
 const details = ref<LogItem[]>([])
+const storage = ref<LogPage['storage']>()
 const cursor = ref('')
 const pages = ref([''])
 const error = ref('')
@@ -32,6 +34,7 @@ async function load(page=1){
   try{
     const data=await api<LogPage>('logs?'+params,'GET',undefined,controller.signal)
     if(controller.signal.aborted)return
+    storage.value=data.storage
     pages.value=page===1?['']:[...pages.value.slice(0,page-1),next]
     cursor.value=data.nextCursor
     details.value=data.items||[]
@@ -62,6 +65,7 @@ watch(filterKey,()=>load(),{immediate:true})
 onBeforeUnmount(()=>pending?.abort())
 </script>
 <template>
+  <StorageNotice :storage="storage" />
   <section class="panel">
     <form class="cluster panel-title" @submit.prevent="search">
       <select v-model="selectedClient" aria-label="客户端">
@@ -78,12 +82,12 @@ onBeforeUnmount(()=>pending?.abort())
     </form>
     <div v-if="error" class="notice danger" role="alert"><CircleAlert/>{{ error }}</div>
     <div v-else-if="loading" class="notice" role="status"><LoaderCircle class="spin"/>正在读取明细…</div>
-    <Empty v-else-if="!details.length" title="没有匹配的查询明细" hint="请检查筛选条件、查询时间和明细保留期限。" />
+    <Empty v-else-if="!details.length" title="没有匹配的查询明细" />
     <template v-else>
-      <div class="log headings"><span>时间 ↓</span><span>客户端</span><span>域名 · 点击分析</span><span>类型</span><span>协议</span><span>响应码</span><span>耗时</span></div>
+      <div class="log headings"><span>时间 ↓</span><span>客户端</span><span>域名</span><span>类型</span><span>协议</span><span>响应码</span><span>耗时</span></div>
       <div class="log" v-for="(row,i) in details" :key="i">
         <small>{{ stamp(row.time) }}</small><b class="wrap">{{ clientName(row.clientId) }}</b>
-        <button class="link wrap" @click="inspect(row)">{{ row.domain }}</button>
+        <button class="link wrap" title="分析域名" @click="inspect(row)">{{ row.domain }}</button>
         <span>{{ row.type }}</span><span>{{ row.protocol }}</span>
         <span class="badge" :class="{warn:row.rcode!=='NOERROR'}">{{ row.rcode }}</span>
         <span>{{ ms(row.latencyMs) }} ms</span>

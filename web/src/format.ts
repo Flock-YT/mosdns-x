@@ -1,3 +1,5 @@
+import type { Point, StorageHealth } from './api'
+
 export function num(n: number) { return n.toLocaleString('zh-CN') }
 export function short(n: number) {
   if (n < 1e6) return num(n)
@@ -31,6 +33,25 @@ export function stamp(sec: number) { return sec ? date(sec, true) + ' ' + time(s
 export function span(from: number, to: number) {
   const multi = date(from, true) !== date(to, true)
   return date(from) + ' ' + time(from) + ' – ' + (multi ? date(to) + ' ' : '') + time(to)
+}
+export function bucketBounds(points: Point[], index: number, range: { from: number; to: number }) {
+  return [
+    Math.max(range.from, points[index].time),
+    Math.min(range.to, points[index + 1]?.time ?? range.to),
+  ] as const
+}
+export function storageWarnings(health?: StorageHealth) {
+  const warnings: string[] = []
+  if (!health) return warnings
+  if (health.dropped) {
+    const last = health.lastDrop ? '最近一次发生在 ' + stamp(health.lastDrop) + '。' : ''
+    warnings.push('统计不完整，本次启动后丢失 ' + num(health.dropped) + ' 条记录。' + last)
+  }
+  if (health.lastError) warnings.push(health.lastError)
+  if (health.freeBytes >= 0 && health.freeBytes < 100 * 1024 ** 2) {
+    warnings.push('磁盘可用空间不足 100 MiB，请及时清理。')
+  }
+  return warnings
 }
 export function period(sec: number) {
   const days = Math.floor(sec / 86400)

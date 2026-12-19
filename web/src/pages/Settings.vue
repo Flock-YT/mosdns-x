@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { Check, CircleAlert, Database, ShieldCheck, Trash2, CalendarClock, HardDrive, LockKeyhole } from '@lucide/vue'
+import { Check, CircleAlert, Database, Link2, Trash2, CalendarClock, HardDrive, LockKeyhole } from '@lucide/vue'
 import { api, session, errorText, type Settings } from '../api'
 import { settings, summary, notify, refresh, go } from '../state'
 import { size, validPassword } from '../format'
@@ -68,10 +68,10 @@ async function submit(){
       <form class="panel stack" @submit.prevent="loss ? ask('save') : submit()">
         <div class="row"><span class="tile"><CalendarClock/></span><h2>数据保留</h2></div>
         <div class="split">
-          <div><b>记录查询明细</b><p class="small">客户端、域名、查询时间与结果</p></div>
+          <b>记录查询明细</b>
           <button type="button" role="switch" aria-label="记录查询明细" :aria-checked="draft.logEnabled" @click="draft.logEnabled=!draft.logEnabled"><i/></button>
         </div>
-        <div v-if="!draft.logEnabled" class="notice">停止记录新明细，已有明细到期清理。汇总统计与排行继续更新。</div>
+        <div v-if="!draft.logEnabled" class="notice">已有明细保留至到期，汇总统计继续更新。</div>
         <div>
           <label for="detail-days">查询明细保留天数</label>
           <input id="detail-days" v-model.number="draft.logDays" type="number" min="1" max="365" required/>
@@ -82,8 +82,7 @@ async function submit(){
           <input id="stats-days" v-model.number="draft.statsDays" type="number" min="1" max="3650" required/>
           <small>1 到 3650 天</small>
         </div>
-        <div v-if="loss" class="notice warn"><CircleAlert/>将清理 {{ loss }}。保存前需再次确认。</div>
-        <p v-else class="small">过期记录自动清理。延长期限无法恢复已删除的数据。</p>
+        <div v-if="loss" class="notice warn"><CircleAlert/>将清理 {{ loss }}。</div>
         <div v-if="error&&!confirmAction" class="notice danger" role="alert">{{ error }}</div>
         <div class="actions">
           <button type="button" class="btn" v-if="changed" @click="draft={...settings!};error=''">取消</button>
@@ -91,10 +90,11 @@ async function submit(){
         </div>
       </form>
       <section class="panel stack">
-        <div class="row"><span class="tile mint"><ShieldCheck/></span><h2>严格白名单</h2></div>
-        <p>每个客户端必须使用自己的专属链接。下方仅显示基础地址，不能用于直接接入。</p>
+        <div class="split">
+          <div class="row"><span class="tile mint"><Link2/></span><h2>DoH 基础地址</h2></div>
+          <a class="link" href="#clients">管理客户端</a>
+        </div>
         <code>{{ session?.publicURL }}</code>
-        <a class="link" href="#clients">管理客户端</a>
       </section>
     </div>
     <div class="stack">
@@ -111,7 +111,6 @@ async function submit(){
           </select>
           <button class="btn" :disabled="busy" @click="ask('clear')"><Trash2/>清理数据</button>
         </div>
-        <p class="small">清理仅影响控制台数据。插件与服务器运行日志按各自配置保留。</p>
       </section>
       <form class="panel stack" @submit.prevent="ask('password')">
         <div class="row"><span class="tile sand"><LockKeyhole/></span><h2>修改管理员密码</h2></div>

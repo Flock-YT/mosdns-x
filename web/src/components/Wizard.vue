@@ -73,7 +73,6 @@ function close() {
       <div class="tile" :class="{mint:received}"><component :is="[null,MonitorSmartphone,Link2,Clock3,ShieldCheck][state]" :size="23" /></div>
       <div v-if="error" role="alert" class="notice danger"><CircleAlert />{{ error }}</div>
       <form v-if="step===1" class="stack" @submit.prevent="create">
-        <p>为每台设备生成独立链接，方便识别请求来源和单独停用。</p>
         <div><label for="name">客户端名称</label><input id="name" v-model="name" autofocus placeholder="例如 家中手机" maxlength="64" required /></div>
         <button class="btn primary" :disabled="busy || !name.trim()"><LoaderCircle v-if="busy" class="spin" />生成专属链接<ArrowRight /></button>
       </form>
@@ -83,7 +82,7 @@ function close() {
           <input ref="link" :value="issued.url" readonly aria-label="DoH 专属链接" spellcheck="false" @focus="link?.select()" />
           <button class="btn soft" @click="copy"><Check v-if="copied" /><Copy v-else />{{ copied ? '已复制' : '复制' }}</button>
         </div>
-        <div class="notice warn"><KeyRound /><div>完整链接仅展示一次，任何拿到链接的人都可使用该权限。请妥善保存，泄露后立即重置。</div></div>
+        <div class="notice warn"><KeyRound /><div>链接仅显示一次，持有者均可使用。请妥善保存，泄露后立即重置。</div></div>
         <div v-if="checkClose" class="actions">
           <button class="btn" @click="checkClose=false">继续配置</button>
           <button class="btn danger" @click="close">确认关闭并隐藏链接</button>
@@ -92,12 +91,12 @@ function close() {
         <button v-else class="btn primary" @click="step=3;error='';checkClose=false;check()">已配置，验证连接<ArrowRight /></button>
       </template>
       <template v-else-if="!received">
-        <p class="wrap">请在「{{ name }}」上打开一个新网站。收到有效查询后，这里会自动更新。</p>
-        <div class="notice"><LoaderCircle class="spin" />若长时间没有收到查询，请检查加密 DNS 设置、链接后缀和服务器证书。</div>
+        <div class="row"><LoaderCircle class="spin" /><p class="wrap">请在「{{ name }}」上打开一个新网站。</p></div>
+        <details><summary>未收到查询？</summary><p>请检查加密 DNS 设置、链接后缀和服务器证书。</p></details>
         <div class="actions"><button class="btn" @click="step=2">返回链接</button><button class="btn primary" @click="close">稍后查看</button></div>
       </template>
       <template v-else-if="active">
-        <div class="notice good"><ShieldCheck />「{{ active.name }}」已接入，最近查询时间为 {{ stamp(active.lastSeen) }}。</div>
+        <div class="notice good"><ShieldCheck />{{ active.name }} · {{ stamp(active.lastSeen) }}</div>
         <button class="btn primary" @click="close">完成</button>
       </template>
     </div>
@@ -108,5 +107,6 @@ function close() {
 .steps li {text-align:center;padding-bottom:9px;border-bottom:4px solid var(--line);font-size:13px;color:var(--dim)}
 .steps .done {color:var(--blue);font-weight:600;border-color:var(--blue)}
 .row .btn {white-space:nowrap}
+summary {cursor:pointer;color:var(--blue);font-size:13px}
 .tile {width:50px;height:50px;border-radius:17px}
 </style>

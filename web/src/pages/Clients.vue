@@ -65,7 +65,7 @@ async function save() {
   <div class="stack">
     <section class="panel">
       <div class="split panel-title">
-        <h2>访问白名单 <span class="tag">{{ clients.length }}</span></h2>
+        <h2>访问权限 <span class="tag">{{ clients.length }}</span></h2>
         <div class="cluster">
           <label class="search"><Search/><input v-model="query" type="search" aria-label="查找客户端" placeholder="查找客户端" /></label>
           <select v-model="filter" aria-label="客户端状态">
@@ -73,17 +73,16 @@ async function save() {
           </select>
         </div>
       </div>
-      <Empty v-if="!clients.length" :icon="MonitorSmartphone" title="尚未授权任何客户端" hint="添加客户端，复制专属链接，配置设备后验证首次查询。">
+      <Empty v-if="!clients.length" :icon="MonitorSmartphone" title="尚未添加客户端">
         <button class="btn primary" @click="showWizard=true"><Plus/>添加第一台设备</button>
       </Empty>
       <Empty v-else-if="!visible.length" title="没有匹配的客户端"><button class="link" @click="query='';filter='all'">清除搜索条件</button></Empty>
       <template v-else>
-        <p class="small">点选名称查看所选时段的用量与域名排行。完整链接仅在创建或重置时显示。</p>
         <div v-for="c of visible" :key="c.id" class="client">
           <div class="row">
             <DeviceIcon :name="c.name"/>
             <div class="grow">
-              <button class="link wrap" @click="inspect(c.id,'overview')">{{ c.name }}<ChevronRight :size="15" /></button>
+              <button class="link wrap" title="查看用量" @click="inspect(c.id,'overview')">{{ c.name }}<ChevronRight :size="15" /></button>
               <div><small>{{ summary ? num(counts.get(c.id)||0)+' 次查询' : '统计暂不可用' }}</small></div>
             </div>
           </div>

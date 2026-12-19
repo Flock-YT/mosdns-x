@@ -63,6 +63,7 @@ type request struct {
 	record
 	clear    string
 	settings *Settings
+	persist  func() error
 	result   chan error
 }
 
@@ -79,6 +80,8 @@ type Store struct {
 	closed      bool
 	healthMu    sync.Mutex
 	health      Storage
+	cacheMu     sync.Mutex
+	caches      []cacheSource
 	live        rateWindow
 	now         func() time.Time
 }
@@ -211,17 +214,31 @@ func (s *Store) endTime(to time.Time) time.Time {
 	return to
 }
 
-// SetSettings takes effect at the queue boundary. Pausing logging preserves
-// existing logs until they expire. The console persists the chosen policy.
+// SetSettings is for callers without a persistent settings store.
 func (s *Store) SetSettings(opts Settings) {
-	if opts.valid() {
-		_ = s.command(request{settings: &opts})
+	_ = s.UpdateSettings(opts, nil)
+}
+
+// UpdateSettings orders the policy change with pending writes. The callback
+// must atomically persist the new policy and must not call back into Store.
+// If it fails, the previous policy remains in force.
+func (s *Store) UpdateSettings(opts Settings, persist func() error) error {
+	if !opts.valid() {
+		return errors.New("invalid DNS statistics settings")
 	}
+	return s.command(request{settings: &opts, persist: persist})
 }
 
 func (s *Store) Clear(target string) error {
 	if target != "logs" && target != "stats" && target != "all" {
 		return errors.New("invalid DNS statistics clear target")
+	}
+	if target != "logs" {
+		// Don't allow a sample taken before this clear to enter the queue
+		// after it. Discard pending deltas without writing them to disk.
+		s.cacheMu.Lock()
+		defer s.cacheMu.Unlock()
+		s.sampleCachesLocked(false)
 	}
 	return s.command(request{clear: target})
 }
@@ -288,8 +305,27 @@ func (s *Store) apply(req request) error {
 	s.policy.Lock()
 	defer s.policy.Unlock()
 	if req.settings != nil {
+		// Visibility advances continuously, but background deletion runs only
+		// every five minutes. Remove everything already expired in any window
+		// being widened BEFORE saving it. Otherwise stale rows would reappear,
+		// also after a restart. No shortening is applied until persistence succeeds.
+		widenLogs := req.settings.LogDays > s.opts.LogDays
+		widenStats := req.settings.StatsDays > s.opts.StatsDays
+		if widenLogs || widenStats {
+			if err := s.purgeExpired(widenLogs, widenStats); err != nil {
+				return err
+			}
+		}
+		if req.persist != nil {
+			if err := req.persist(); err != nil {
+				return err
+			}
+		}
 		s.opts = *req.settings
-		s.cleanup()
+		// Once committed, the new cutoffs restrict reads even if physical
+		// deletion fails. Maintenance will retry and widening must pass the
+		// check above. Pausing logging does not change existing log retention.
+		_ = s.purgeExpired(!widenLogs, !widenStats)
 		return nil
 	}
 	var err error
@@ -311,10 +347,22 @@ func (s *Store) cutoffs() (time.Time, time.Time) {
 }
 
 func (s *Store) cleanup() {
+	_ = s.purgeExpired(true, true)
+}
+
+func (s *Store) purgeExpired(logs, stats bool) error {
 	lc, sc := s.cutoffs()
-	if err := errors.Join(s.logs.purge(lc), s.stats.purge(sc)); err != nil {
+	var err error
+	if logs {
+		err = s.logs.purge(lc)
+	}
+	if stats {
+		err = errors.Join(err, s.stats.purge(sc))
+	}
+	if err != nil {
 		s.problem("清理过期数据失败，稍后将自动重试", 0)
 	}
+	return err
 }
 
 func (s *Store) commit(batch []record) {
@@ -363,7 +411,4 @@ type filter struct {
 func newFilter(client, domain string) filter {
 	domain, exact := strings.CutPrefix(domain, "=")
 	return filter{client, canonical(domain), exact}
-}
-func (f filter) matches(client, domain string) bool {
-	return (f.client == "" || f.client == client) && (f.domain == "" || domain == f.domain || (!f.exact && strings.Contains(domain, f.domain)))
 }

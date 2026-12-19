@@ -53,6 +53,12 @@ export function clientName(id: string) {
 }
 export function setPeriod(seconds: number) {
   previousPeriod.value = undefined
+  // The range watcher only runs when the duration changes. Reselecting the
+  // active preset must refresh both the moving bounds and the data.
+  if (range.value === seconds) {
+    void refresh()
+    return
+  }
   range.value = seconds
   interval.value = rollingRange(seconds)
 }

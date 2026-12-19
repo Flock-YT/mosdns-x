@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import {
   Activity, ArrowDown, Check, ChevronLeft, ChevronRight, Globe2, History,
-  MonitorSmartphone, MousePointerClick, Search, ShieldCheck, TriangleAlert,
+  MonitorSmartphone, Search, ShieldCheck, TriangleAlert,
 } from '@lucide/vue'
 import { clientName, go, rankingKind as kind, selectedClient, selectedDomain, selectClient, selectDomain, summary } from '../state'
 import { num, percent, short } from '../format'
@@ -64,7 +64,7 @@ function logs(key: string) {
 
     <div v-if="rows.length" class="breakdown">
       <div class="volume">
-        <div class="row"><Activity :size="16"/>{{ failed ? '解析失败总量' : '查询总量' }}</div>
+        <div class="row"><Activity :size="16"/>{{ failed ? 'SERVFAIL 总量' : '查询总量' }}</div>
         <b :title="num(total)">{{ short(total) }}</b><small>次</small>
       </div>
       <div class="mix">
@@ -88,8 +88,8 @@ function logs(key: string) {
     </div>
 
     <Empty v-if="!rows.length" :icon="failed ? ShieldCheck : Activity"
-           :title="failed ? '没有解析失败记录' : '暂无排行数据'" hint="可以切换时段或调整筛选条件。"/>
-    <Empty v-else-if="!result.count" :title="'榜内没有匹配的' + scope" hint="试试其他关键词。">
+           :title="failed ? '没有解析失败记录' : '暂无排行数据'"/>
+    <Empty v-else-if="!result.count" :title="'榜内没有匹配的' + scope">
       <button class="link" @click="query=''">清空搜索</button>
     </Empty>
     <template v-else>
@@ -124,11 +124,8 @@ function logs(key: string) {
           </button>
         </div>
       </div>
-      <div class="footer">
-        <div class="hint">
-          <MousePointerClick :size="15"/>
-          <span>{{ query.trim() ? '匹配 ' + num(result.count) + ' 项，保留原排名' : '点击行筛选，再次点击取消' }}<template v-if="!clients"> · {{ failed ? '仅统计 SERVFAIL' : '最多显示前 100 项' }}</template></span>
-        </div>
+      <div v-if="query.trim() || result.count>rowsPerPage" class="footer">
+        <span>{{ query.trim() ? '匹配 ' + num(result.count) + ' 项' : !clients && rows.length===100 ? '前 100 项' : '共 ' + num(result.count) + ' 项' }}</span>
         <div v-if="result.count>rowsPerPage" class="pager">
           <select v-model="size" aria-label="每页条数">
             <option v-for="n in sizes" :key="n" :value="n">每页 {{ n }} 条</option>
@@ -157,7 +154,7 @@ function logs(key: string) {
 [data-rank="1"] {--fill:#5369eb;--tone:var(--blue);--tint:var(--wash)}
 [data-rank="2"] {--fill:#1eb6a1;--tone:var(--teal);--tint:var(--aqua)}
 [data-rank="3"] {--fill:#9a77e9;--tone:var(--violet);--tint:var(--lilac)}
-.toolbar,nav,nav a,.search,.share,.legend,.legend button,.ribbon,.name,.ratio,.hint,.footer,.pager {
+.toolbar,nav,nav a,.search,.share,.legend,.legend button,.ribbon,.name,.ratio,.footer,.pager {
   display:flex;align-items:center;min-width:0
 }
 .toolbar,.footer {justify-content:space-between;gap:14px;padding:0 var(--inset)}
@@ -203,6 +200,7 @@ nav a[aria-current]::after {content:'';position:absolute;inset:auto 0 -1px;heigh
 .legend i {width:8px;height:8px;flex-shrink:0;border-radius:50%}
 .legend span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .table {margin:0 calc(var(--inset) - 10px);animation:enter .2s}
+.table:last-child {padding-bottom:12px}
 .line {display:grid;grid-template-columns:minmax(0,1fr) 42px;gap:clamp(8px,2cqw,24px);align-items:center;padding:0 10px}
 .columns {display:grid;align-items:center;min-width:0;grid-template-columns:44px minmax(0,1.1fr) minmax(88px,.38fr) minmax(0,1.2fr);gap:clamp(14px,2.6cqw,40px);text-align:left}
 .labels {color:var(--dim);font-size:12px;min-height:34px;margin-bottom:4px}
@@ -226,7 +224,6 @@ b.amount {font-size:15px;letter-spacing:-.2px}
 .history {justify-self:center;color:var(--dim);height:36px}
 .history:hover:not(:disabled) {background:var(--paper);color:var(--blue)}
 .footer {border-top:1px solid var(--line);min-height:55px;margin-top:9px;padding-block:8px;color:var(--dim);font-size:12px}
-.hint {gap:7px}
 .pager {gap:8px;white-space:nowrap;flex-shrink:0;font-weight:550}
 .pager select {min-height:32px;background:var(--paper);border-color:var(--line);padding:4px 6px;font-size:12px;border-radius:9px}
 .pager button {border:1px solid var(--line);height:32px;width:32px}
@@ -270,7 +267,6 @@ b.amount {font-size:15px;letter-spacing:-.2px}
   .meter {height:5px}
   b.amount {font-size:13px}
   .footer {flex-wrap:wrap;padding-inline:14px;gap:6px;justify-content:center;padding-block:12px}
-  .hint {font-size:11px}
   .pager {gap:12px}
 }
 @container (max-width:410px) {

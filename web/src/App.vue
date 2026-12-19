@@ -1,20 +1,21 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import {
-  Activity, ArrowRight, BarChart3, CheckCircle2, CircleAlert, Database,
+  Activity, BarChart3, CheckCircle2, CircleAlert,
   LayoutDashboard, ListFilter, LoaderCircle, LogOut, Menu, MonitorSmartphone, Plus,
-  RefreshCw, Settings2, ShieldCheck, ShieldHalf, UserRound, X,
+  RefreshCw, Settings2, ShieldHalf, UserRound, X,
 } from '@lucide/vue'
 import { api, session, booting, bootError, initSession, errorText } from './api'
 import {
   pages, page, busy, error, refreshed, summary, useConsole, refresh, ready,
   notify, message, showWizard, go, type Page,
 } from './state'
-import { num, stamp, time } from './format'
+import { time } from './format'
 import Login from './Login.vue'
 import Brand from './components/Brand.vue'
 import ThemeButton from './components/ThemeButton.vue'
 import Scope from './components/Scope.vue'
+import StorageNotice from './components/StorageNotice.vue'
 
 const Wizard = defineAsyncComponent(() => import('./components/Wizard.vue'))
 const sections = {
@@ -44,8 +45,6 @@ narrow.addEventListener('change',resetDrawer)
 onBeforeUnmount(()=>narrow.removeEventListener('change',resetDrawer))
 const leaving = ref(false)
 const hasScope = computed(() => page.value !== 'settings')
-const storage = computed(() => summary.value?.storage)
-const lowSpace = computed(() => storage.value && storage.value.freeBytes >= 0 && storage.value.freeBytes < 100 * 1024 ** 2)
 async function logout() {
   leaving.value = true
   try {
@@ -80,11 +79,9 @@ onMounted(initSession)
           </a>
         </div>
       </nav>
-      <div class="account">
-        <div class="protected row"><ShieldCheck :size="20" />严格白名单</div>
-        <div class="row"><span class="tile"><UserRound /></span>管理员
-          <button class="icon-btn push" title="退出登录" aria-label="退出登录" :disabled="leaving" @click="logout"><LogOut /></button>
-        </div>
+      <div class="account row">
+        <span class="tile"><UserRound /></span>管理员
+        <button class="icon-btn push" title="退出登录" aria-label="退出登录" :disabled="leaving" @click="logout"><LogOut /></button>
       </div>
     </aside>
     <main :inert="drawer">
@@ -108,15 +105,7 @@ onMounted(initSession)
           <CircleAlert /><div class="grow">{{ error }}<template v-if="summary"> 仍在显示 {{ time(refreshed,true) }} 的数据。</template></div>
           <button class="link" @click="refresh()">重试</button>
         </div>
-        <div v-if="storage && (storage.dropped || storage.lastError || lowSpace)" class="notice warn">
-          <Database />
-          <div class="grow">
-            <span v-if="storage.dropped">统计不完整，本次启动后丢失 {{ num(storage.dropped) }} 条记录。最近一次发生在 {{ stamp(storage.lastDrop) }}。</span>
-            <span v-if="storage.lastError">{{ storage.lastError }}</span>
-            <span v-if="lowSpace">磁盘可用空间不足 100 MiB，请及时清理。</span>
-          </div>
-          <a v-if="page!=='settings'" class="link" href="#settings">存储设置<ArrowRight :size="15" /></a>
-        </div>
+        <StorageNotice v-if="summary" :storage="summary.storage" :hide-link="page==='settings'" />
         <component v-if="ready && (summary || ['logs','clients','settings'].includes(page))" :is="sections[page].view" />
         <div v-else-if="!error" class="stack" aria-label="加载中" role="status">
           <div class="skeleton" /><div class="grid two"><div class="skeleton" /><div class="skeleton" /></div>
@@ -139,8 +128,7 @@ nav a {display:flex;align-items:center;gap:13px;font-weight:510;padding:13px 15p
 nav a:hover {background:var(--bg);color:var(--ink)}
 nav a[aria-current] {color:var(--blue);background:var(--wash);font-weight:630}
 nav a[aria-current]::after {content:"";position:absolute;right:13px;background:var(--blue);border-radius:50%;width:6px;height:6px}
-.account {margin-top:auto;font-weight:550}
-.protected {padding:13px 10px 18px;margin-bottom:17px;color:var(--teal);font-size:13px;border-bottom:1px solid var(--line)}
+.account {margin-top:auto;padding-top:17px;border-top:1px solid var(--line);font-weight:550}
 .account .tile {border-radius:50%}
 main {min-width:0;width:100%;max-width:1600px;margin:auto auto 0;align-self:start;margin-top:0;padding:0 clamp(22px,3vw,52px) 44px}
 header {min-height:91px;gap:10px}

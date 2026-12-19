@@ -41,11 +41,11 @@ function inspect(k: string) { active.value = k }
         </div>
       </div>
       <Trend v-if="data.total" :data="data.trend" :kind="kind" />
-      <Empty v-else title="当前时段暂无查询" hint="请检查客户端配置，或更换时段。" />
+      <Empty v-else title="当前时段暂无查询" />
     </section>
     <section class="panel">
       <div class="panel-title split">
-        <div class="row"><CalendarRange /><h2>访问热力图</h2></div><span class="small">按服务器所在时区汇总</span>
+        <div class="row"><CalendarRange /><h2>访问热力图</h2></div><span class="small">服务器时区</span>
       </div>
       <div class="hours">
         <div class="slots axis"><small/><small v-for="h in 24" :key="h">{{ (h-1)%3===0 ? h-1 : '' }}</small></div>
@@ -57,7 +57,7 @@ function inspect(k: string) { active.value = k }
             :style="{backgroundColor:n?'color-mix(in srgb, var(--accent) '+(20+80*Math.sqrt(n/max))+'%,var(--bg))':'var(--bg)'}" />
         </div>
       </div>
-      <div class="split small caption"><span aria-live="polite">{{ active || '选择色块查看请求量' }}</span><span class="row">少<i/>多</span></div>
+      <div class="split small caption"><span aria-live="polite">{{ active }}</span><span class="row">少<i/>多</span></div>
     </section>
     <div class="grid dist">
       <section v-for="(label,k) in distributions" :key="k" class="panel">
@@ -70,13 +70,13 @@ function inspect(k: string) { active.value = k }
       </section>
     </div>
     <section class="panel">
-      <div class="panel-title split"><div class="row"><Layers/><h2>缓存命中率</h2></div><span class="small">全局 · 按缓存实例统计</span></div>
+      <div class="panel-title split"><div class="row"><Layers/><h2>缓存命中率</h2></div><span class="small">全局</span></div>
       <div v-for="c in data.caches" :key="c.name" class="bar">
         <div class="split"><b class="wrap">{{ c.name }}</b><strong>{{ percent(c.hits,c.queries) }}</strong></div>
         <div class="track mint"><i :style="{width:c.queries ? 100*c.hits/c.queries+'%' : '0'}"/></div>
-        <small>调用 {{ num(c.queries) }} 次，命中 {{ num(c.hits) }} 次，含过期命中 {{ num(c.lazyHits) }} 次</small>
+        <small>调用 {{ num(c.queries) }} · 命中 {{ num(c.hits) }}（含过期命中 {{ num(c.lazyHits) }}）</small>
       </div>
-      <p v-if="!data.caches.length">所选时段未记录到缓存调用。</p>
+      <p v-if="!data.caches.length">暂无缓存调用</p>
     </section>
   </div>
 </template>

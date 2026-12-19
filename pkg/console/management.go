@@ -52,10 +52,11 @@ func (c *Console) editClient(r *request) (any, error) {
 		return nil, &apiError{404, "该客户端已删除或不存在"}
 	}
 	var action, token string
+	previous := rec.Client
 	switch r.Method {
 	case http.MethodDelete:
 		delete(cfg.Clients, id)
-		return nil, c.commit(cfg, "删除客户端", rec.Client.Name)
+		return nil, c.commit(cfg, "删除客户端", clientDetail(rec.Client, nil))
 	case http.MethodPost:
 		if id == "" {
 			var input struct {
@@ -96,7 +97,9 @@ func (c *Console) editClient(r *request) (any, error) {
 		}
 		if input.Enabled != nil {
 			rec.Client.Enabled = *input.Enabled
-			if *input.Enabled {
+			if input.Name != nil {
+				action = "修改客户端名称和状态"
+			} else if *input.Enabled {
 				action = "启用客户端"
 			} else {
 				action = "停用客户端"
@@ -104,7 +107,11 @@ func (c *Console) editClient(r *request) (any, error) {
 		}
 	}
 	cfg.Clients[id] = rec
-	if err := c.commit(cfg, action, rec.Client.Name); err != nil {
+	var before *client
+	if r.Method == http.MethodPatch {
+		before = &previous
+	}
+	if err := c.commit(cfg, action, clientDetail(rec.Client, before)); err != nil {
 		return nil, err
 	}
 	result := map[string]any{"client": c.current.Load().client(rec)}
@@ -112,6 +119,21 @@ func (c *Console) editClient(r *request) (any, error) {
 		result["url"] = c.publicURL + "/" + token
 	}
 	return result, nil
+}
+
+func clientDetail(v client, before *client) string {
+	label := func(c client) string {
+		state := "停用"
+		if c.Enabled {
+			state = "启用"
+		}
+		return fmt.Sprintf("%q（%s）", c.Name, state)
+	}
+	detail := label(v)
+	if before != nil {
+		detail = label(*before) + " → " + detail
+	}
+	return detail + " · ID " + v.ID
 }
 
 func validSettings(s dnsstats.Settings) bool {
@@ -197,6 +219,12 @@ func (c *Console) getAudit(*request) (any, error) {
 	return map[string][]auditEntry{"entries": entries}, err
 }
 
+func (c *Console) auditHealth(status *dnsstats.Storage) {
+	if c.lastAuditFailure.Load() != 0 {
+		status.LastError += " 本次启动后部分审计记录写入失败，请检查存储空间和文件权限。"
+	}
+}
+
 func (c *Console) usage(r *request) (any, error) {
 	params := r.URL.Query()
 	first, errFrom := strconv.ParseInt(params.Get("from"), 10, 64)
@@ -210,9 +238,7 @@ func (c *Console) usage(r *request) (any, error) {
 	id, domain := params.Get("clientId"), params.Get("domain")
 	if r.Pattern == "GET "+apiPath+"summary" {
 		summary, err := c.stats.SummaryContext(r.Context(), from, to, id, domain)
-		if c.lastAuditFailure.Load() != 0 {
-			summary.Storage.LastError += " 本次启动后部分审计记录写入失败，请检查存储空间和文件权限。"
-		}
+		c.auditHealth(&summary.Storage)
 		return summary, err
 	}
 	limit := 50
@@ -227,5 +253,6 @@ func (c *Console) usage(r *request) (any, error) {
 	if errors.Is(err, dnsstats.ErrInvalidCursor) {
 		return nil, invalid("分页位置无效，请重新查询")
 	}
+	c.auditHealth(&page.Storage)
 	return page, err
 }

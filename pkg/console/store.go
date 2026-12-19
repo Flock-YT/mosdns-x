@@ -297,11 +297,14 @@ func (c *Console) commit(cfg config, action, detail string) error {
 	if err != nil {
 		return err
 	}
-	if err = saveConfig(c.db, cfg, action, detail); err != nil {
-		return err
-	}
+	persist := func() error { return saveConfig(c.db, cfg, action, detail) }
 	if prev.Settings != cfg.Settings {
-		c.stats.SetSettings(cfg.Settings)
+		err = c.stats.UpdateSettings(cfg.Settings, persist)
+	} else {
+		err = persist()
+	}
+	if err != nil {
+		return err
 	}
 	c.current.Store(next)
 	return nil

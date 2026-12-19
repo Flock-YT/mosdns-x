@@ -26,18 +26,21 @@ const offline = {
       case 'src/components/Brand.vue':
         return substitute(source, '/mark.svg', logo)
       case 'src/pages/Settings.vue':
-        return substitute(source, /<form [^>]*@submit\.prevent="ask\('password'\)"[^>]*>[\s\S]*?<\/form>/,
-          '<section class="panel"><h2 class="panel-title">管理密码</h2><p>离线预览中无法修改密码。</p></section>')
+        return substitute(source, /<form [^>]*@submit\.prevent="ask\('password'\)"[^>]*>([\s\S]*?)<\/form>/,
+          (_, fields) => '<fieldset class="panel stack" disabled>' +
+            fields.replace(/<input [^>]*type="hidden"[^>]*>/g, '')
+              .replace(/<input id="(p\d+)" [^>]*>/g, '<input id="$1" disabled/>') +
+            '</fieldset>')
       case 'src/Login.vue':
         return substitute(source, 'id="login-password"', 'id="login-password" readonly')
           .replace("const password = ref('')", "const password = ref('demo')")
-          .replace('输入管理密码，进入控制台。', '离线预览，直接点击下方按钮即可进入。')
+          .replace('登录控制台', '进入离线预览')
       case 'src/components/Wizard.vue':
         return substitute(source, 'await navigator.clipboard.writeText(issued.value.url)', '/* Simulation only. */')
           .replace('已配置，验证连接', '模拟验证连接')
           .replace('已复制', '已模拟复制').replace(" : '复制'", " : '模拟复制'")
           .replace('在「{{ name }}」的加密 DNS 设置中选择 DNS over HTTPS，填入以下完整链接。', '「{{ name }}」的演示链接仅用于预览，不可用于实际解析。')
-          .replace('请在「{{ name }}」上打开一个新网站。收到有效查询后，这里会自动更新。', '正在模拟「{{ name }}」的首次查询，请稍候。')
+          .replace('请在「{{ name }}」上打开一个新网站。', '正在模拟「{{ name }}」的首次查询…')
     }
   },
 }
@@ -71,11 +74,15 @@ const html = `<!doctype html>
 <link rel="icon" href="${logo}">
 <style>
 ${css.source}
-.preview {text-align:center;padding:6px 8px;color:var(--teal);background:var(--aqua);font-size:12px;font-weight:550}
+body {--preview-height:30px}
+.preview {position:sticky;top:0;z-index:6;text-align:center;line-height:var(--preview-height);color:var(--teal);background:var(--aqua);font-size:12px;font-weight:550}
+#app .login-screen, #app .boot {min-height:calc(100dvh - var(--preview-height))}
+@media (min-width:921px) {#app aside {top:var(--preview-height);height:calc(100dvh - var(--preview-height))}}
+fieldset.panel {margin:0}
 </style>
 </head>
 <body>
-<div class="preview">离线预览　·　模拟数据　·　刷新后重置</div>
+<div class="preview" title="刷新后重置">离线预览　·　模拟数据</div>
 <div id="app"></div>
 <script type="module">${script}</script>
 <script type="text/plain" id="licenses">${licenses.source.replace(/<\/script/gi, '<\\/script')}</script>

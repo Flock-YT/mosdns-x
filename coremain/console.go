@@ -137,45 +137,28 @@ func (m *Mosdns) openConsole(cfg *ConsoleConfig) error {
 	return nil
 }
 
-// Cache plugins count calls to their own instances (including replay).
-// Sample their existing counters instead of gathering all process metrics.
-type cacheCounters interface {
-	Tag() string
-	CacheCounters() (queries, hits, lazyHits uint64)
-}
-
 func (m *Mosdns) monitorCaches() {
-	var caches []cacheCounters
+	stats := m.console.Stats()
+	var caches []dnsstats.CacheCounters
 	for _, p := range m.plugins {
-		if c, ok := p.(cacheCounters); ok {
+		if c, ok := p.(dnsstats.CacheCounters); ok {
 			caches = append(caches, c)
 		}
 	}
 	if len(caches) == 0 {
 		return
 	}
+	stats.RegisterCaches(caches...)
 	m.sc.Attach(func(done func(), stop <-chan struct{}) {
 		defer done()
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
-		prev := make([]dnsstats.Cache, len(caches))
-		sample := func(now time.Time) {
-			for i, c := range caches {
-				q, h, l := c.CacheCounters()
-				last := prev[i]
-				if q == last.Queries && h == last.Hits && l == last.LazyHits {
-					continue
-				}
-				m.console.Stats().RecordCache(now, dnsstats.Cache{Name: c.Tag(), Queries: q - last.Queries, Hits: h - last.Hits, LazyHits: l - last.LazyHits})
-				prev[i] = dnsstats.Cache{Queries: q, Hits: h, LazyHits: l}
-			}
-		}
 		for {
 			select {
-			case now := <-ticker.C:
-				sample(now)
+			case <-ticker.C:
+				stats.SampleCaches()
 			case <-stop:
-				sample(time.Now())
+				stats.SampleCaches()
 				return
 			}
 		}

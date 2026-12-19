@@ -1,0 +1,82 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import { bucketBounds, storageWarnings } from '../src/format.ts'
+import { session } from '../src/api.ts'
+import { api as preview } from '../preview/mock.mjs'
+
+test('security peaks, overview and trend tooltips use the next bucket or the selected end', () => {
+  const points = [{time: 0}, {time: 600}, {time: 1200}]
+  const range = {from: 60, to: 1380}
+  assert.deepEqual(bucketBounds(points, 0, range), [60, 600])
+  assert.deepEqual(bucketBounds(points, 1, range), [600, 1200])
+  assert.deepEqual(bucketBounds(points, 2, range), [1200, 1380])
+  assert.deepEqual(bucketBounds([{time: 1200}], 0, range), [1200, 1380])
+})
+
+test('storage alerts reflect the current response, including low disk and partial logs', () => {
+  const healthy = { freeBytes: 100 * 1024 ** 2, dropped: 0, lastDrop: 0, lastError: '' }
+  assert.deepEqual(storageWarnings(undefined), [])
+  assert.deepEqual(storageWarnings(healthy), [])
+  assert.deepEqual(storageWarnings({...healthy, freeBytes: -1}), [])
+  const warnings = storageWarnings({...healthy, freeBytes: 0, dropped: 2, lastDrop: 123456, lastError: '读取失败'})
+  assert.match(warnings[0], /丢失 2 条记录。最近一次发生在/)
+  assert.equal(warnings[1], '读取失败')
+  assert.match(warnings[2], /100 MiB/)
+  assert.deepEqual(storageWarnings(healthy), [])
+})
+
+test('preview log responses include storage on first, next and empty pages', async () => {
+  const end = Math.floor(Date.now()/1000) + 60
+  const params = '?from=' + (end - 86400) + '&to=' + end
+  const first = await preview('logs' + params)
+  assert.ok(first.storage.freeBytes > 0)
+  assert.ok(first.nextCursor)
+  const next = await preview('logs' + params + '&cursor=' + first.nextCursor)
+  assert.deepEqual(next.storage, first.storage)
+  const empty = await preview('logs' + params + '&domain=not-present.invalid')
+  assert.equal(empty.items.length, 0)
+  assert.deepEqual(empty.storage, first.storage)
+})
+
+test('reapplying a rolling preset refreshes the current minute without loading summary on logs', async t => {
+  // Resolve extensionless TS imports the same way as the browser build.
+  const hooks = registerHooks({
+    resolve(id, context, next) {
+      return next(id === './api' || id === './format' ? id + '.ts' : id, context)
+    },
+  })
+  let hash = '#analysis'
+  globalThis.location = {
+    get hash() { return hash },
+    set hash(value) { hash = '#' + value },
+  }
+  globalThis.document = { title: '' }
+  globalThis.window = { addEventListener() {}, scrollTo() {}, setTimeout }
+  const state = await import('../src/state.ts')
+  hooks.deregister()
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async path => {
+    calls.push(path)
+    return Response.json({})
+  })
+  let now = 86400_000
+  t.mock.method(Date, 'now', () => now)
+  session.value = {csrf: 'preview', publicURL: ''}
+  state.setPeriod(86400)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls.filter(url => url.startsWith('/api/v1/summary?')).length, 1)
+  assert.equal(state.interval.value.to, 86460)
+  calls.length = 0
+  now += 60000
+  state.setPeriod(86400)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(calls.includes('/api/v1/summary?from=120&to=86520'))
+  calls.length = 0
+  state.go('logs')
+  const version = state.refreshVersion.value
+  state.setPeriod(86400)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(state.refreshVersion.value, version + 1)
+  assert.ok(calls.every(url => !url.startsWith('/api/v1/summary?')))
+})

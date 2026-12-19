@@ -54,15 +54,15 @@ function submit() {
     </div>
     <div v-if="outside || (logs && settings && !settings.logEnabled)" class="small query-note">
       <span v-if="logs && !settings?.logEnabled">已停止记录新明细。 </span>
-      <span v-if="outside">{{ logs ? '明细' : '统计' }}仅保留最近 {{ retention }} 天，已过期的记录无法查询。</span>
+      <span v-if="outside">{{ logs ? '明细' : '统计' }}仅保留最近 {{ retention }} 天</span>
       <a class="link" href="#settings">调整保留期限</a>
     </div>
   </div>
-  <DialogBox v-if="show" title="自定义时段" @close="show=false">
+  <DialogBox v-if="show" title="自定义时段（本地时间）" @close="show=false">
     <form class="stack" @submit.prevent="submit">
       <div><label for="date-from">开始时间</label><input id="date-from" v-model="start" type="datetime-local" required></div>
       <div><label for="date-to">结束时间（不含）</label><input id="date-to" v-model="end" type="datetime-local" required></div>
-      <p :class="{'red-text': invalid}">{{ invalid || '使用当前设备的本地时间。' }}</p>
+      <p v-if="invalid" class="red-text">{{ invalid }}</p>
       <button class="btn primary" :disabled="!!invalid">应用时段</button>
     </form>
   </DialogBox>

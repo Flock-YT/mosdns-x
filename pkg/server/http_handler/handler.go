@@ -34,6 +34,7 @@ import (
 	"github.com/miekg/dns"
 	"github.com/quic-go/quic-go/http3"
 	"go.uber.org/zap"
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/pmkol/mosdns-x/pkg/dnsutils"
 	"github.com/pmkol/mosdns-x/pkg/pool"
@@ -266,6 +267,10 @@ func (h *Handler) readQuery(w ResponseWriter, req Request) (*dns.Msg, error) {
 		w.WriteHeader(http.StatusRequestEntityTooLarge)
 		return nil, errors.New("DNS message too large")
 	}
+	if h.opts.Access != nil && !completeQuestion(b) {
+		w.WriteHeader(http.StatusBadRequest)
+		return nil, errors.New("expected a single complete DNS question")
+	}
 	if err := m.Unpack(b); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		w.Write([]byte("invalid request message"))
@@ -276,6 +281,15 @@ func (h *Handler) readQuery(w ResponseWriter, req Request) (*dns.Msg, error) {
 		return nil, errors.New("expected a single DNS question")
 	}
 	return m, nil
+}
+
+// dns.Msg.Unpack tolerates EOF after QNAME or QTYPE. Check the wire bounds
+// of all three fields without decoding the name twice or treating a zero
+// value as a missing field. Unpack still validates compression pointers.
+func completeQuestion(wire []byte) bool {
+	var p dnsmessage.Parser
+	_, err := p.Start(wire)
+	return err == nil && p.SkipQuestion() == nil && p.SkipQuestion() == dnsmessage.ErrSectionDone
 }
 
 func (h *Handler) answer(w ResponseWriter, req Request, m *dns.Msg, meta *C.RequestMeta) {

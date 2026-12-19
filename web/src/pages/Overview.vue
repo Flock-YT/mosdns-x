@@ -3,15 +3,14 @@ import { defineAsyncComponent, computed } from 'vue'
 import { ArrowRight, Activity, Clock3, MonitorSmartphone, ShieldX, CircleGauge, Timer, TriangleAlert, ArrowUpRight, Zap, Plus } from '@lucide/vue'
 import RankList from '../components/RankList.vue'
 import { summary, clients, showWizard, filtered, interval, setCustom, go, selectedClient, selectedDomain, clientName, selectClient } from '../state'
-import { num, short, period, ms, percent, span } from '../format'
+import { bucketBounds, num, short, period, ms, percent, span } from '../format'
 const Trend = defineAsyncComponent(() => import('../components/Trend.vue'))
 const data = computed(() => summary.value!)
 const peak = computed(() => {
   const points = data.value.trend
   if(!points.length || !data.value.total) return
   const index = points.reduce((i,p,j)=>p.total > points[i].total ? j : i, 0)
-  const from = Math.max(interval.value.from, points[index].time)
-  const to = Math.min(interval.value.to, points[index+1]?.time || interval.value.to)
+  const [from, to] = bucketBounds(points, index, interval.value)
   if(to <= from) return
   return { from,to,count:points[index].total }
 })
@@ -38,7 +37,6 @@ function inspect() {
             <button class="btn" @click="inspect">{{ zoom ? '分析峰值' : '查看日志' }} <ArrowRight /></button>
           </template>
           <template v-else>
-            <div class="faded">{{ !clients.length ? '白名单为空，仅允许已授权的请求' : '当前时段没有匹配的查询' }}</div>
             <button v-if="!clients.length" class="btn" @click="showWizard=true"><Plus />添加第一台设备</button>
             <a v-else class="btn" href="#clients">检查客户端<ArrowRight /></a>
           </template>
@@ -46,8 +44,7 @@ function inspect() {
         <Trend v-if="peak" :data="data.trend" kind="total" hero />
         <div v-else class="start">
           <div class="target"><MonitorSmartphone :size="35"/></div>
-          <strong>{{ !clients.length?'从一条专属链接开始':'等待授权查询' }}</strong>
-          <span class="faded">{{ !clients.length ? '命名设备　→　配置加密 DNS　→　验证接入' : '检查设备的加密 DNS 链接或调整筛选条件' }}</span>
+          <strong>{{ !clients.length?'尚未添加客户端':'当前时段暂无查询' }}</strong>
         </div>
       </div>
       <div class="metrics">
@@ -58,13 +55,13 @@ function inspect() {
     </div>
     <div v-if="peak" class="insight cluster" aria-live="polite">
       <Zap />
-      <div class="grow wrap">
-        <template v-if="selectedClient && data.domains.length"><strong>{{ clientName(selectedClient) }}</strong> 查询最多的是 <strong>{{ data.domains[0].name }}</strong>，占 {{ percent(data.domains[0].count, data.total) }}。</template>
-        <template v-else-if="data.clients.length">
-          <strong>{{ span(peak.from,peak.to) }}</strong> 请求量最高。当前范围内
-          <button class="link wrap" @click="selectClient(data.clients[0].name)">{{ clientName(data.clients[0].name) }}</button>
-          占 {{ percent(data.clients[0].count, data.total) }}，点选查看请求域名。
-        </template>
+      <div class="grow cluster wrap">
+        <span>峰值时段 <strong>{{ span(peak.from,peak.to) }}</strong></span>
+        <span v-if="selectedClient && data.domains.length">热门域名 <strong>{{ data.domains[0].name }}</strong> · {{ percent(data.domains[0].count, data.total) }}</span>
+        <span v-else-if="data.clients.length">查询最多
+          <button class="link wrap" @click="selectClient(data.clients[0].name)">{{ clientName(data.clients[0].name) }}<ArrowUpRight :size="14"/></button>
+          占 {{ percent(data.clients[0].count, data.total) }}
+        </span>
       </div>
       <a class="link" href="#analysis">流量分析<ArrowUpRight :size="15"/></a>
     </div>
@@ -103,6 +100,8 @@ function inspect() {
 .target {width:68px;height:68px;display:grid;place-items:center;color:var(--mint);border-radius:50%;background:#52f6d328;box-shadow:0 0 0 12px #76efd414,0 0 0 28px #76efd40a;margin-bottom:19px}
 .start strong{font-size:19px;color:white}
 .insight {font-size:13px;color:var(--dim);padding-inline:5px}
+.insight .cluster {gap:3px 20px}
+.insight button {max-width:100%}
 .insight > svg {color:var(--blue)}
 .more {grid-template-columns:repeat(4,minmax(0,1fr))}
 .more a {padding-block:17px}

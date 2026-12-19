@@ -26,6 +26,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -167,9 +168,9 @@ func loadConfig(filePath string) (*Config, string, error) {
 	if err := expanded.Unmarshal(cfg, decoderOpt); err != nil {
 		return nil, "", fmt.Errorf("failed to unmarshal config: %w", err)
 	}
-	// Viper discards empty maps when flattening. Never let an explicitly
-	// configured but incomplete console silently enable anonymous DNS.
-	if v.InConfig("console") && cfg.Console == nil {
+	// AllSettings drops nulls and empty maps. InConfig sees empty maps but
+	// only AllKeys distinguishes an explicit null from an omitted section.
+	if cfg.Console == nil && (v.InConfig("console") || slices.Contains(v.AllKeys(), "console")) {
 		return nil, "", fmt.Errorf("console requires public_url")
 	}
 	if c := cfg.Console; c != nil && !filepath.IsAbs(c.DataDir) {

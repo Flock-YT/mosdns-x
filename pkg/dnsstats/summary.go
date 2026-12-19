@@ -2,9 +2,9 @@ package dnsstats
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/binary"
+	"hash/maphash"
 	"os"
 	"slices"
 	"strings"
@@ -137,48 +137,44 @@ func writeStats(b *bolt.Bucket, _ uint32, events []record) error {
 	return nil
 }
 
-type counts map[string]uint64
+// Fields are borrowed from the current bbolt read transaction. Allocate an
+// owned string only when the dimension is first encountered.
+type counts map[string]*uint64
+
+func (m counts) add(key []byte, n uint64) {
+	v := m[string(key)]
+	if v == nil {
+		v = new(uint64)
+		m[string(key)] = v
+	}
+	*v += n
+}
 
 func (m counts) rank(limit int) []Count {
 	out := make([]Count, 0, min(len(m), limit))
-	compare := func(a, b Count) int {
-		if n := cmp.Compare(b.Count, a.Count); n != 0 {
-			return n
-		}
-		return strings.Compare(a.Name, b.Name)
-	}
-	if len(m) <= limit {
+	if len(m) > limit {
 		for k, n := range m {
-			out = append(out, Count{k, n})
+			out = offer(out, []byte(k), *n, limit)
 		}
-		slices.SortFunc(out, compare)
 		return out
 	}
-	// Keep only the leading rows during sorting. A large number of unique
-	// DNS names should not require a second full-sized copy to find the top.
 	for k, n := range m {
-		row := Count{k, n}
-		i, _ := slices.BinarySearchFunc(out, row, compare)
-		if i >= limit {
-			continue
-		}
-		if len(out) == limit {
-			out = out[:limit-1]
-		}
-		out = slices.Insert(out, i, row)
+		out = append(out, Count{k, *n})
 	}
+	slices.SortFunc(out, compareCounts)
 	return out
 }
 
 type aggregate struct {
 	Summary
-	from, step                                           int64
-	match                                                filter
-	elapsed                                              float64
-	clients, domains, failures, types, rcodes, protocols counts
-	heat                                                 [7][24]uint64
-	latency                                              map[uint32]uint64
-	cache                                                map[string]Cache
+	from, step                        int64
+	match                             filter
+	elapsed                           float64
+	clients, types, rcodes, protocols counts
+	domains                           domainRanker
+	heat                              [7][24]uint64
+	latency                           map[uint32]uint64
+	cache                             map[string]Cache
 }
 
 func stepSeconds(seconds int64) int64 {
@@ -215,37 +211,40 @@ func (a *aggregate) collect(k, v []byte) error {
 		if len(v) != 24 {
 			return errCorrupt
 		}
-		name := string(k[9:])
-		c := a.cache[name]
-		c.Name = name
+		c := a.cache[string(k[9:])]
+		if c.Name == "" {
+			c.Name = string(k[9:])
+		}
 		c.Queries += n
 		c.Hits += be.Uint64(v[8:])
 		c.LazyHits += be.Uint64(v[16:])
-		a.cache[name] = c
+		a.cache[c.Name] = c
 	case rejection:
 		a.Rejected += n
 		point.Rejected += n
 	case malformed:
 		a.Malformed += n
 	case query:
-		e, err := splitDimensions(k[9:])
+		e, err := readDimensions(k[9:])
 		if err != nil || len(v) < 16 || (len(v)-16)%8 != 0 {
 			return errCorrupt
 		}
-		if !a.match.matches(e.ClientID, e.Domain) {
+		if !e.matches(a.match) {
 			return nil
 		}
 		a.Total += n
 		point.Total += n
-		a.clients[e.ClientID] += n
-		a.domains[e.Domain] += n
-		a.types[e.Type] += n
-		a.rcodes[e.RCode] += n
-		a.protocols[e.Protocol] += n
-		if e.RCode == "SERVFAIL" {
+		a.clients.add(e.client, n)
+		a.types.add(e.qtype, n)
+		a.rcodes.add(e.rcode, n)
+		a.protocols.add(e.protocol, n)
+		failed := string(e.rcode) == "SERVFAIL"
+		if err := a.domains.add(e.domain, n, failed); err != nil {
+			return err
+		}
+		if failed {
 			a.Failed += n
 			point.Failed += n
-			a.failures[e.Domain] += n
 		}
 		local := time.Unix(t, 0)
 		a.heat[local.Weekday()][local.Hour()] += n
@@ -262,11 +261,9 @@ func (a *aggregate) collect(k, v []byte) error {
 func (a *aggregate) finish() Summary {
 	a.Active = len(a.clients)
 	a.Clients = a.clients.rank(a.Active)
-	a.Domains = a.domains.rank(100)
-	a.Failures = a.failures.rank(100)
-	a.Types = a.types.rank(100)
-	a.RCodes = a.rcodes.rank(100)
-	a.Protocols = a.protocols.rank(100)
+	a.Types = a.types.rank(topLimit)
+	a.RCodes = a.rcodes.rank(topLimit)
+	a.Protocols = a.protocols.rank(topLimit)
 	a.Caches = make([]Cache, 0, len(a.cache))
 	for _, c := range a.cache {
 		a.Caches = append(a.Caches, c)
@@ -322,13 +319,20 @@ func (s *Store) SummaryContext(ctx context.Context, from, to time.Time, clientID
 	to = to.Add(time.Minute - time.Nanosecond).Truncate(time.Minute)
 	a := aggregate{
 		match: newFilter(clientID, domain), from: from.Unix(), step: stepSeconds(int64(to.Sub(from) / time.Second)),
-		clients: counts{}, domains: counts{}, failures: counts{}, types: counts{}, rcodes: counts{}, protocols: counts{},
-		cache: map[string]Cache{}, latency: map[uint32]uint64{},
+		clients: counts{}, types: counts{}, rcodes: counts{}, protocols: counts{},
+		domains: domainRanker{dir: s.dir, ctx: ctx, seed: maphash.MakeSeed()},
+		cache:   map[string]Cache{}, latency: map[uint32]uint64{},
 	}
+	defer func() {
+		if err := a.domains.close(); err != nil {
+			s.problem("清理域名排行临时文件失败，请检查存储目录", 0)
+		}
+	}()
 	a.Storage = s.storage()
 	a.LiveQPS = s.live.qps(s.now().Unix())
 	a.Trend = []Point{}
 	if empty {
+		a.Domains, a.Failures = []Count{}, []Count{}
 		return a.finish(), nil
 	}
 	for t := a.from; t < to.Unix(); t += a.step {
@@ -358,6 +362,12 @@ func (s *Store) SummaryContext(ctx context.Context, from, to time.Time, clientID
 			s.problem("统计读取失败，请检查存储目录", 0)
 			return Summary{}, err
 		}
+	}
+	if err := a.domains.finish(&a.Summary); err != nil {
+		if ctx.Err() == nil {
+			s.problem("域名排行汇总失败，请检查存储空间", 0)
+		}
+		return Summary{}, err
 	}
 	return a.finish(), nil
 }

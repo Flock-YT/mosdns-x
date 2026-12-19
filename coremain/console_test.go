@@ -32,14 +32,33 @@ import (
 	"github.com/pmkol/mosdns-x/pkg/utils"
 )
 
+func TestEmptyConsoleFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	main := filepath.Join(dir, "main.yaml")
+	const legacy = "servers:\n  - exec: main\n    listeners:\n      - protocol: udp\n        addr: 127.0.0.1:53\n"
+	require.NoError(t, os.WriteFile(main, []byte(legacy), 0600))
+	cfg, _, err := loadConfig(main)
+	require.NoError(t, err)
+	require.Nil(t, cfg.Console)
+
+	for _, section := range []string{"console:", "console: null", "console: ~", "CONSOLE: null", "console: {}", "console:\n  public_url:"} {
+		t.Run(section, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(main, []byte(legacy+section+"\n"), 0600))
+			_, _, err := loadConfig(main)
+			require.ErrorContains(t, err, "console")
+		})
+	}
+	for _, body := range []string{`{"console":null}`, `{"console":{}}`} {
+		sub := filepath.Join(dir, "extra.json")
+		require.NoError(t, os.WriteFile(sub, []byte(body), 0600))
+		cfg.Include = []string{sub}
+		require.ErrorContains(t, mergeInclude(cfg, 0, []string{main}), "console")
+	}
+}
+
 func TestStrictConfig(t *testing.T) {
 	dir := t.TempDir()
 	main, sub := filepath.Join(dir, "main.yaml"), filepath.Join(dir, "extra.yaml")
-	require.NoError(t, os.WriteFile(main, []byte("console: {}\n"), 0600))
-	if c, _, err := loadConfig(main); err == nil {
-		_, err = validateConsole(c)
-		require.Error(t, err)
-	}
 	require.NoError(t, os.WriteFile(main, []byte("console:\n  public_url: https://dns.example.com\ninclude: ["+sub+"]\n"), 0600))
 	require.NoError(t, os.WriteFile(sub, []byte("servers:\n  - exec: a\n    listeners:\n      - protocol: udp\n        addr: 127.0.0.1:53\n"), 0600))
 	cfg, _, err := loadConfig(main)
@@ -198,8 +217,13 @@ func TestConsoleDoH(t *testing.T) {
 		q := new(dns.Msg).SetQuestion(name, dns.TypeA)
 		wire, e := q.Pack()
 		require.NoError(t, e)
-		if name == "bad." {
+		switch name {
+		case "bad.":
 			wire = []byte("bad")
+		case "no-type.":
+			wire = wire[:len(wire)-4]
+		case "no-class.":
+			wire = wire[:len(wire)-2]
 		}
 		if method == "GET" {
 			uri += "?dns=" + base64.RawURLEncoding.EncodeToString(wire)
@@ -233,7 +257,15 @@ func TestConsoleDoH(t *testing.T) {
 		query(h2, bad, "no.example.", "POST", 403)
 	}
 	query(h3, phone.URL, "bad.", "POST", 400)
+	query(h2, phone.URL, "no-type.", "GET", 400)
+	query(h3, phone.URL, "no-class.", "POST", 400)
 	require.Zero(t, count.Load())
+	var list struct{ Clients []struct{ LastSeen int64 } }
+	api("GET", "clients", "", &list)
+	require.Len(t, list.Clients, 2)
+	for _, cl := range list.Clients {
+		require.Zero(t, cl.LastSeen)
+	}
 	query(h2, phone.URL, "WWW.Example.", "GET", 200)
 	query(h3, phone.URL, "www.example.", "POST", 200)
 	query(h2, pc.URL, "error.example.", "POST", 200)
@@ -252,7 +284,7 @@ func TestConsoleDoH(t *testing.T) {
 	require.EqualValues(t, 5, s.Total)
 	require.EqualValues(t, 2, s.Active)
 	require.EqualValues(t, 6, s.Rejected)
-	require.EqualValues(t, 1, s.Malformed)
+	require.EqualValues(t, 3, s.Malformed)
 	require.EqualValues(t, 1, s.Failed)
 	require.Equal(t, dnsstats.Count{Name: "www.example", Count: 3}, s.Domains[0])
 	require.Len(t, s.Protocols, 2)

@@ -27,6 +27,7 @@ type LogItem struct {
 type LogPage struct {
 	Items      []LogItem `json:"items"`
 	NextCursor string    `json:"nextCursor"`
+	Storage    Storage   `json:"storage"`
 }
 
 var ErrInvalidCursor = errors.New("invalid DNS log cursor")
@@ -60,18 +61,24 @@ func dimensions(e Event) string {
 	return e.ClientID + "\x00" + e.Type + "\x00" + e.RCode + "\x00" + e.Protocol + "\x00" + e.Domain
 }
 
-func splitDimensions(data []byte) (Event, error) {
-	var e Event
-	row := string(data)
-	for _, dst := range []*string{&e.ClientID, &e.Type, &e.RCode, &e.Protocol} {
+type fields struct{ client, qtype, rcode, protocol, domain []byte }
+
+// All slices borrow storage from the current transaction.
+func readDimensions(row []byte) (fields, error) {
+	var e fields
+	for _, dst := range []*[]byte{&e.client, &e.qtype, &e.rcode, &e.protocol} {
 		var ok bool
-		*dst, row, ok = strings.Cut(row, "\x00")
+		*dst, row, ok = bytes.Cut(row, []byte{0})
 		if !ok {
 			return e, errCorrupt
 		}
 	}
-	e.Domain = row
+	e.domain = row
 	return e, nil
+}
+
+func (e fields) matches(f filter) bool {
+	return (f.client == "" || f.client == string(e.client)) && (f.domain == "" || f.domain == string(e.domain) || !f.exact && bytes.Contains(e.domain, []byte(f.domain)))
 }
 
 type logEntry struct {
@@ -110,6 +117,8 @@ func (s *Store) LogsContext(ctx context.Context, from, to time.Time, clientID, d
 	if s.closed {
 		return page, os.ErrClosed
 	}
+	// Include failures from the flushed batch even when there are no rows.
+	page.Storage = s.storage()
 	cutoff, _ := s.cutoffs()
 	if from.Before(cutoff) {
 		from = cutoff
@@ -153,17 +162,17 @@ func (s *Store) LogsContext(ctx context.Context, from, to time.Time, clientID, d
 				if len(k) != logKeySize || len(v) < 8 {
 					return errCorrupt
 				}
-				e, err := splitDimensions(v[8:])
+				e, err := readDimensions(v[8:])
 				if err != nil {
 					return err
 				}
-				if !f.matches(e.ClientID, e.Domain) || qtype != "" && e.Type != qtype || rcode != "" && e.RCode != rcode {
+				if !e.matches(f) || qtype != "" && string(e.qtype) != qtype || rcode != "" && string(e.rcode) != rcode {
 					continue
 				}
 				item := LogItem{
 					Time:     int64(binary.BigEndian.Uint64(k)) / int64(time.Second),
-					ClientID: e.ClientID, Domain: e.Domain, Type: e.Type,
-					RCode: e.RCode, Protocol: e.Protocol,
+					ClientID: string(e.client), Domain: string(e.domain), Type: string(e.qtype),
+					RCode: string(e.rcode), Protocol: string(e.protocol),
 					LatencyMs: float64(binary.BigEndian.Uint64(v)) / float64(time.Millisecond),
 				}
 				entries = append(entries, logEntry{[logKeySize]byte(k), item})
