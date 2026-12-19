@@ -1,0 +1,33 @@
+# 复制后替换域名、端口、证书及密钥路径。按实际部署调整 upstream。
+log:
+  level: info
+
+console:
+  listen: 127.0.0.1:9090
+  public_url: https://dns.example.com:8443/dns-query
+  data_dir: ./console-data
+
+plugins:
+  - tag: upstream
+    type: fast_forward
+    args:
+      upstream:
+        - addr: https://8.8.8.8/dns-query
+  - tag: resolve
+    type: sequence
+    args:
+      exec:
+        - _default_cache
+        - upstream
+
+servers:
+  - exec: resolve
+    listeners:
+      - protocol: doh
+        addr: ":8443"
+        cert: ./fullchain.pem
+        key: ./privkey.pem
+      - protocol: doh3
+        addr: ":8443"
+        cert: ./fullchain.pem
+        key: ./privkey.pem

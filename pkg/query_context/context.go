@@ -54,7 +54,13 @@ type RequestMeta struct {
 	serverName string
 
 	protocol string
+
+	// Stable identifier only. The HTTPS access token never enters a plugin.
+	clientID string
 }
+
+func (m *RequestMeta) SetClientID(id string) { m.clientID = id }
+func (m *RequestMeta) GetClientID() string   { return m.clientID }
 
 func NewRequestMeta(addr netip.Addr) *RequestMeta {
 	meta := new(RequestMeta)

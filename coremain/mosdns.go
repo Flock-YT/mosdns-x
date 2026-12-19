@@ -36,13 +36,16 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/pmkol/mosdns-x/mlog"
+	"github.com/pmkol/mosdns-x/pkg/console"
 	"github.com/pmkol/mosdns-x/pkg/data_provider"
 	"github.com/pmkol/mosdns-x/pkg/executable_seq"
 	"github.com/pmkol/mosdns-x/pkg/safe_close"
 )
 
 type Mosdns struct {
-	logger *zap.Logger
+	console     *console.Console
+	consolePath string
+	logger      *zap.Logger
 
 	// Data
 	dataManager *data_provider.DataManager
@@ -65,6 +68,10 @@ type Mosdns struct {
 
 func RunMosdns(cfg *Config) error { return runMosdns(context.Background(), cfg) }
 func runMosdns(ctx context.Context, cfg *Config) (retErr error) {
+	base, err := validateConsole(cfg)
+	if err != nil {
+		return err
+	}
 	for i, p := range cfg.Plugins {
 		if p.Type == "query_matcher" && p.Tag == "query_have_tag" {
 			return fmt.Errorf("plugin #%d tag %q is reserved for the built-in query matcher", i, p.Tag)
@@ -87,6 +94,12 @@ func runMosdns(ctx context.Context, cfg *Config) (retErr error) {
 	}
 
 	defer func() { retErr = errors.Join(retErr, m.shutdown()) }()
+	if cfg.Console != nil {
+		m.consolePath = base
+		if err := m.openConsole(cfg.Console); err != nil {
+			return fmt.Errorf("console: %w", err)
+		}
+	}
 	m.httpAPIMux.Handle("/metrics", promhttp.HandlerFor(m.metricsReg, promhttp.HandlerOpts{}))
 	m.httpAPIMux.HandleFunc("/debug/pprof/", pprof.Index)
 	m.httpAPIMux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
@@ -148,6 +161,9 @@ func runMosdns(ctx context.Context, cfg *Config) (retErr error) {
 	if len(cfg.Servers) == 0 {
 		return errors.New("no server is configured")
 	}
+	if m.console != nil {
+		m.monitorCaches()
+	}
 	for i, sc := range cfg.Servers {
 		if err := m.startServers(&sc); err != nil {
 			return fmt.Errorf("failed to start server #%d, %w", i, err)
@@ -201,6 +217,9 @@ func (m *Mosdns) shutdown() error {
 		err = errors.Join(err, m.plugins[i].Close())
 	}
 	m.dataManager.Close()
+	if m.console != nil {
+		err = errors.Join(err, m.console.Close())
+	}
 	return err
 }
 func (m *Mosdns) beginQuery() bool {

@@ -25,7 +25,15 @@ import (
 	"github.com/pmkol/mosdns-x/pkg/utils"
 )
 
+// ConsoleConfig opts every DNS listener into per-request authorization.
+type ConsoleConfig struct {
+	Listen    string `yaml:"listen"`
+	PublicURL string `yaml:"public_url"`
+	DataDir   string `yaml:"data_dir"`
+}
+
 type Config struct {
+	Console       *ConsoleConfig                     `yaml:"console"`
 	Log           mlog.LogConfig                     `yaml:"log"`
 	Include       []string                           `yaml:"include"`
 	DataProviders []data_provider.DataProviderConfig `yaml:"data_providers"`

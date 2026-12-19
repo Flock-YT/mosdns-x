@@ -23,17 +23,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/miekg/dns"
-	"github.com/pmkol/mosdns-x/pkg/query_context"
 	"net"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/miekg/dns"
 	"github.com/pires/go-proxyproto"
 	"go.uber.org/zap"
 
 	"github.com/pmkol/mosdns-x/coremain/listen"
+	"github.com/pmkol/mosdns-x/pkg/dnsstats"
+	"github.com/pmkol/mosdns-x/pkg/dnsutils"
+	"github.com/pmkol/mosdns-x/pkg/query_context"
 	"github.com/pmkol/mosdns-x/pkg/server"
 	D "github.com/pmkol/mosdns-x/pkg/server/dns_handler"
 	H "github.com/pmkol/mosdns-x/pkg/server/http_handler"
@@ -89,12 +91,17 @@ func (m *Mosdns) startServerListener(cfg *ServerListenerConfig, dnsHandler D.Han
 		idleTimeout = time.Duration(cfg.IdleTimeout) * time.Second
 	}
 
-	httpHandler, err := H.NewHandler(H.HandlerOpts{
+	httpOpts := H.HandlerOpts{
 		DNSHandler:  dnsHandler,
 		Path:        cfg.URLPath,
 		SrcIPHeader: cfg.GetUserIPFromHeader,
 		Logger:      m.logger,
-	})
+	}
+	if m.console != nil {
+		httpOpts.Path = m.consolePath
+		httpOpts.Access = consoleAccess{m.console}
+	}
+	httpHandler, err := H.NewHandler(httpOpts)
 	if err != nil {
 		return fmt.Errorf("failed to init http handler, %w", err)
 	}
@@ -145,15 +152,17 @@ func (m *Mosdns) startServerListener(cfg *ServerListenerConfig, dnsHandler D.Han
 		case "quic", "doq":
 			l, err := s.CreateQUICListner(conn, []string{"doq"})
 			if err != nil {
+				conn.Close()
 				return err
 			}
-			run = func() error { return s.ServeQUIC(l) }
+			run = func() error { defer conn.Close(); return s.ServeQUIC(l) }
 		case "h3", "doh3":
 			l, err := s.CreateQUICListner(conn, []string{"h3"})
 			if err != nil {
+				conn.Close()
 				return err
 			}
-			run = func() error { return s.ServeH3(l) }
+			run = func() error { defer conn.Close(); return s.ServeH3(l) }
 		}
 	case "tcp", "http", "tls", "dot", "https", "doh":
 		var l net.Listener
@@ -179,19 +188,21 @@ func (m *Mosdns) startServerListener(cfg *ServerListenerConfig, dnsHandler D.Han
 		case "tcp":
 			run = func() error { return s.ServeTCP(l) }
 		case "tls", "dot":
-			l, err = s.CreateETLSListner(l, []string{"dot"})
+			tlsListener, err := s.CreateETLSListner(l, []string{"dot"})
 			if err != nil {
+				l.Close()
 				return err
 			}
-			run = func() error { return s.ServeTCP(l) }
+			run = func() error { return s.ServeTCP(tlsListener) }
 		case "http":
 			run = func() error { return s.ServeHTTP(l) }
 		case "https", "doh":
-			l, err = s.CreateETLSListner(l, []string{"h2"})
+			tlsListener, err := s.CreateETLSListner(l, []string{"h2"})
 			if err != nil {
+				l.Close()
 				return err
 			}
-			run = func() error { return s.ServeHTTP(l) }
+			run = func() error { return s.ServeHTTP(tlsListener) }
 		}
 	default:
 		return fmt.Errorf("unknown protocol: [%s]", cfg.Protocol)
@@ -207,6 +218,8 @@ func (m *Mosdns) startServerListener(cfg *ServerListenerConfig, dnsHandler D.Han
 		case err := <-errChan:
 			m.sc.SendCloseSignal(fmt.Errorf("server exited, %w", err))
 		case <-closeSignal:
+			s.Close()
+			<-errChan
 		}
 	})
 
@@ -223,5 +236,35 @@ func (h lifecycleHandler) ServeDNS(ctx context.Context, msg *dns.Msg, meta *quer
 		return nil, errors.New("server is closing")
 	}
 	defer h.m.queryWG.Done()
-	return h.handler.ServeDNS(ctx, msg, meta)
+	if h.m.console == nil {
+		return h.handler.ServeDNS(ctx, msg, meta)
+	}
+	if meta == nil || meta.GetClientID() == "" || len(msg.Question) != 1 {
+		return nil, errors.New("missing authorized DNS question")
+	}
+	// Snapshot the incoming question before a plugin can rewrite it.
+	q := msg.Question[0]
+	e := dnsstats.Event{
+		Time: time.Now(), ClientID: meta.GetClientID(), Protocol: "DoH",
+		Domain: strings.TrimSuffix(dns.CanonicalName(q.Name), "."),
+		Type:   dnsutils.QtypeToString(q.Qtype),
+	}
+	if e.Domain == "" {
+		e.Domain = "."
+	}
+	if meta.GetProtocol() == query_context.ProtocolH3 {
+		e.Protocol = "DoH3"
+	}
+	response, err := h.handler.ServeDNS(ctx, msg, meta)
+	e.Latency = time.Since(e.Time)
+	if err != nil || response == nil {
+		e.RCode = "SERVFAIL"
+	} else {
+		e.RCode = dns.RcodeToString[response.Rcode]
+		if e.RCode == "" {
+			e.RCode = fmt.Sprintf("RCODE%d", response.Rcode)
+		}
+	}
+	h.m.console.Stats().Record(e)
+	return response, err
 }

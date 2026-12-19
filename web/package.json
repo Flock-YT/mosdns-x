@@ -1,0 +1,25 @@
+{
+  "name": "mosdns-x-ui",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "preview:offline": "node preview/build.mjs",
+    "build": "npm run typecheck && vite build",
+    "postbuild": "node compress.mjs",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@lucide/vue": "^1.94.0",
+    "echarts": "^6.1.0",
+    "vue": "^3.5.48"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.1.2",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.4",
+    "vue-tsc": "^3.4.3"
+  }
+}

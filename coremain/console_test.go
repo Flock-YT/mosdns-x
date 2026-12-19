@@ -1,0 +1,267 @@
+package coremain
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptrace"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+	"github.com/quic-go/quic-go/http3"
+	"github.com/stretchr/testify/require"
+
+	"github.com/pmkol/mosdns-x/pkg/console"
+	"github.com/pmkol/mosdns-x/pkg/dnsstats"
+	"github.com/pmkol/mosdns-x/pkg/executable_seq"
+	"github.com/pmkol/mosdns-x/pkg/query_context"
+	"github.com/pmkol/mosdns-x/pkg/utils"
+)
+
+func TestStrictConfig(t *testing.T) {
+	dir := t.TempDir()
+	main, sub := filepath.Join(dir, "main.yaml"), filepath.Join(dir, "extra.yaml")
+	require.NoError(t, os.WriteFile(main, []byte("console: {}\n"), 0600))
+	if c, _, err := loadConfig(main); err == nil {
+		_, err = validateConsole(c)
+		require.Error(t, err)
+	}
+	require.NoError(t, os.WriteFile(main, []byte("console:\n  public_url: https://dns.example.com\ninclude: ["+sub+"]\n"), 0600))
+	require.NoError(t, os.WriteFile(sub, []byte("servers:\n  - exec: a\n    listeners:\n      - protocol: udp\n        addr: 127.0.0.1:53\n"), 0600))
+	cfg, _, err := loadConfig(main)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(dir, "console-data"), cfg.Console.DataDir)
+	require.NoError(t, mergeInclude(cfg, 0, []string{main}))
+	l := cfg.Servers[0].Listeners[0]
+	l.Cert, l.Key = "a", "b"
+	for _, proto := range []string{"udp", "", "tcp", "dot", "tls", "doq", "quic", "http", "unknown"} {
+		l.Protocol = proto
+		_, err = validateConsole(cfg)
+		require.ErrorContains(t, err, "servers[0].listeners[0]")
+	}
+	for _, proto := range []string{"doh", "https", "h3", "doh3"} {
+		l.Protocol = proto
+		base, err := validateConsole(cfg)
+		require.NoError(t, err)
+		require.Equal(t, "/dns-query", base)
+	}
+	for _, addr := range []string{"http://test", "https://", "https://x/a//b", "https://x/../b", "https://x/?t=1", "https://u:p@x", "https://x/%2f", "https://x:99999"} {
+		cfg.Console.PublicURL = addr
+		_, err = validateConsole(cfg)
+		require.Error(t, err, addr)
+	}
+	cfg.Console.PublicURL = "https://dns.example.com/a/"
+	l.URLPath = "/b"
+	_, err = validateConsole(cfg)
+	require.Error(t, err)
+	l.URLPath = "/a"
+	cfg.Console.Listen = "0.0.0.0:443"
+	_, err = validateConsole(cfg)
+	require.Error(t, err)
+	cfg.Console.Listen = "[::1]:19090"
+	cfg.API.HTTP = ":9090"
+	_, err = validateConsole(cfg)
+	require.Error(t, err)
+	cfg.Console = nil
+	_, err = validateConsole(cfg)
+	require.NoError(t, err)
+}
+
+type integrationResolver struct {
+	*BP
+	count *atomic.Int64
+}
+
+func (r *integrationResolver) Exec(_ context.Context, q *query_context.Context, _ executable_seq.ExecutableChainNode) error {
+	r.count.Add(1)
+	if q.ReqMeta().GetClientID() == "" {
+		return fmt.Errorf("missing client ID")
+	}
+	msg := new(dns.Msg).SetReply(q.Q())
+	if q.Q().Question[0].Name == "error.example." {
+		msg.Rcode = dns.RcodeServerFailure
+	}
+	q.Q().Question[0].Name = "rewrite.example."
+	q.SetResponse(msg)
+	return nil
+}
+
+func freeListener(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := l.Addr().String()
+	require.NoError(t, l.Close())
+	return addr
+}
+
+func TestConsoleDoH(t *testing.T) {
+	dir := t.TempDir()
+	cert, err := utils.GenerateCertificate("dns.test")
+	require.NoError(t, err)
+	key, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	require.NoError(t, err)
+	cf, kf := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	require.NoError(t, os.WriteFile(cf, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}), 0600))
+	require.NoError(t, os.WriteFile(kf, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0600))
+	var count atomic.Int64
+	const testType = "test_console_source"
+	RegNewPluginFunc(testType, func(bp *BP, _ any) (Plugin, error) { return &integrationResolver{bp, &count}, nil }, nil)
+	defer DelPluginType(testType)
+	const pass = "integration-local-password"
+	require.NoError(t, console.SetPassword(dir, []byte(pass)))
+	admin, addr := freeListener(t), freeListener(t)
+	cfg := &Config{
+		Console: &ConsoleConfig{Listen: admin, PublicURL: "https://" + addr + "/private", DataDir: dir},
+		Plugins: []PluginConfig{{Tag: "test", Type: testType}},
+		Servers: []ServerConfig{{Exec: "test", Listeners: []*ServerListenerConfig{
+			{Protocol: "doh", Addr: addr, Cert: cf, Key: kf}, {Protocol: "doh3", Addr: addr, Cert: cf, Key: kf},
+		}}},
+	}
+	cfg.Log.Level = "warn"
+	cfg.Log.File = filepath.Join(dir, "test.log")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runMosdns(ctx, cfg) }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			t.Error("server did not stop")
+		}
+	}()
+	origin := "http://" + admin
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	client := &http.Client{Jar: jar, Timeout: 3 * time.Second}
+	defer client.CloseIdleConnections()
+	require.Eventually(t, func() bool {
+		resp, e := client.Get(origin + "/api/v1/session")
+		if e != nil {
+			return false
+		}
+		resp.Body.Close()
+		return resp.StatusCode == http.StatusUnauthorized
+	}, 5*time.Second, 20*time.Millisecond)
+
+	var csrf string
+	api := func(method, endpoint, body string, target any) {
+		t.Helper()
+		req, e := http.NewRequest(method, origin+"/api/v1/"+endpoint, strings.NewReader(body))
+		require.NoError(t, e)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-CSRF-Token", csrf)
+		resp, e := client.Do(req)
+		require.NoError(t, e)
+		defer resp.Body.Close()
+		require.Equal(t, 200, resp.StatusCode)
+		if target != nil {
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(target))
+		}
+	}
+	var session struct{ CSRF string }
+	api("POST", "login", `{"password":"`+pass+`"}`, &session)
+	csrf = session.CSRF
+	type issued struct {
+		Client struct{ ID string }
+		URL    string
+	}
+	var phone, pc issued
+	pool := x509.NewCertPool()
+	raw, err := x509.ParseCertificate(cert.Certificate[0])
+	require.NoError(t, err)
+	pool.AddCert(raw)
+	tlsCfg := &tls.Config{RootCAs: pool, ServerName: "dns.test"}
+	h2 := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsCfg.Clone(), ForceAttemptHTTP2: true}, Timeout: 3 * time.Second}
+	h3 := &http.Client{Transport: &http3.Transport{TLSClientConfig: tlsCfg.Clone()}, Timeout: 3 * time.Second}
+	defer h2.CloseIdleConnections()
+	defer h3.Transport.(*http3.Transport).Close()
+	query := func(client *http.Client, uri, name, method string, want int) bool {
+		t.Helper()
+		q := new(dns.Msg).SetQuestion(name, dns.TypeA)
+		wire, e := q.Pack()
+		require.NoError(t, e)
+		if name == "bad." {
+			wire = []byte("bad")
+		}
+		if method == "GET" {
+			uri += "?dns=" + base64.RawURLEncoding.EncodeToString(wire)
+			wire = nil
+		}
+		req, e := http.NewRequest(method, uri, bytes.NewReader(wire))
+		require.NoError(t, e)
+		var reused atomic.Bool
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) { reused.Store(i.Reused) }}))
+		req.Header.Set("Accept", "application/dns-message")
+		req.Header.Set("Content-Type", "application/dns-message")
+		resp, e := client.Do(req)
+		require.NoError(t, e)
+		defer resp.Body.Close()
+		b, e := io.ReadAll(resp.Body)
+		require.NoError(t, e)
+		require.Equal(t, want, resp.StatusCode)
+		require.Contains(t, resp.Header.Get("Cache-Control"), "no-store")
+		if want == 200 {
+			var response dns.Msg
+			require.NoError(t, response.Unpack(b))
+			require.True(t, response.Response)
+		}
+		return reused.Load()
+	}
+	base := cfg.Console.PublicURL
+	query(h2, base, "empty.example.", "GET", 403)
+	api("POST", "clients", `{"name":"手机"}`, &phone)
+	api("POST", "clients", `{"name":"电脑"}`, &pc)
+	for _, bad := range []string{base + "/unknown", phone.URL + "/", strings.Replace(phone.URL, "/private/", "/private%2F", 1)} {
+		query(h2, bad, "no.example.", "POST", 403)
+	}
+	query(h3, phone.URL, "bad.", "POST", 400)
+	require.Zero(t, count.Load())
+	query(h2, phone.URL, "WWW.Example.", "GET", 200)
+	query(h3, phone.URL, "www.example.", "POST", 200)
+	query(h2, pc.URL, "error.example.", "POST", 200)
+	api("PATCH", "clients/"+pc.Client.ID, `{"enabled":false}`, nil)
+	require.True(t, query(h2, pc.URL, "error.example.", "GET", 403), "test must reuse the same connection")
+	old := phone.URL
+	api("POST", "clients/"+phone.Client.ID+"/reset", "{}", &phone)
+	query(h3, old, "www.example.", "GET", 403)
+	query(h3, phone.URL, "ok.example.", "GET", 200)
+	query(h2, phone.URL, "www.example.", "POST", 200)
+	require.EqualValues(t, 5, count.Load())
+	var s dnsstats.Summary
+	now := time.Now().Unix()
+	suffix := fmt.Sprintf("?from=%d&to=%d", now-3600, now+5)
+	api("GET", "summary"+suffix, "", &s)
+	require.EqualValues(t, 5, s.Total)
+	require.EqualValues(t, 2, s.Active)
+	require.EqualValues(t, 6, s.Rejected)
+	require.EqualValues(t, 1, s.Malformed)
+	require.EqualValues(t, 1, s.Failed)
+	require.Equal(t, dnsstats.Count{Name: "www.example", Count: 3}, s.Domains[0])
+	require.Len(t, s.Protocols, 2)
+	var logs dnsstats.LogPage
+	api("GET", "logs"+suffix+"&clientId="+phone.Client.ID, "", &logs)
+	require.Len(t, logs.Items, 4)
+	rawLogs, err := os.ReadFile(cfg.Log.File)
+	require.NoError(t, err)
+	for _, link := range []string{old, pc.URL, phone.URL} {
+		require.NotContains(t, string(rawLogs), strings.TrimPrefix(link, base+"/"))
+	}
+}

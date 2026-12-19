@@ -1,0 +1,118 @@
+<script setup lang="ts">
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ChevronLeft, ChevronRight, CircleAlert, Search, FilterX, LoaderCircle } from '@lucide/vue'
+import { api, errorText, type LogPage, type LogItem } from '../api'
+import { clients, selectedClient, selectedDomain, clearFilters, clientMap, clientName, go, queryString, refreshVersion, interval, failureLogs, page } from '../state'
+import { ms, stamp } from '../format'
+import Empty from '../components/Empty.vue'
+
+const domain = ref('')
+const type = ref('')
+const code = ref(failureLogs.value ? 'SERVFAIL' : '')
+const details = ref<LogItem[]>([])
+const cursor = ref('')
+const pages = ref([''])
+const error = ref('')
+const loading = ref(false)
+const filterKey = computed(()=>[interval.value.from, interval.value.to, selectedClient.value,selectedDomain.value,refreshVersion.value])
+let pending:AbortController | undefined
+let filters={domain:'',type:'',rcode:code.value}
+async function load(page=1){
+  pending?.abort()
+  const controller = new AbortController()
+  pending=controller
+  loading.value=true
+  error.value=''
+  const params=queryString()
+  if(!selectedDomain.value)params.set('domain',filters.domain)
+  params.set('type',filters.type)
+  params.set('rcode',filters.rcode)
+  const next=page>pages.value.length ? cursor.value : pages.value[page-1]
+  params.set('cursor',next)
+  try{
+    const data=await api<LogPage>('logs?'+params,'GET',undefined,controller.signal)
+    if(controller.signal.aborted)return
+    pages.value=page===1?['']:[...pages.value.slice(0,page-1),next]
+    cursor.value=data.nextCursor
+    details.value=data.items||[]
+  }catch(e){
+    if(controller.signal.aborted)return
+    error.value=errorText(e)
+    details.value=[]
+    cursor.value=''
+    pages.value=['']
+  }finally{if(!controller.signal.aborted)loading.value=false}
+}
+function search(){
+  filters={domain:domain.value.trim(),type:type.value.trim().toUpperCase(),rcode:code.value.trim().toUpperCase()}
+  load()
+}
+function reset(){domain.value='';type.value='';code.value='';clearFilters();search()}
+watch(failureLogs, failed => {
+  if (page.value !== 'logs') return
+  code.value = failed ? 'SERVFAIL' : ''
+  search()
+})
+function inspect(entry:LogItem){
+  selectedClient.value=entry.clientId
+  selectedDomain.value=entry.domain
+  go('analysis')
+}
+watch(filterKey,()=>load(),{immediate:true})
+onBeforeUnmount(()=>pending?.abort())
+</script>
+<template>
+  <section class="panel">
+    <form class="cluster panel-title" @submit.prevent="search">
+      <select v-model="selectedClient" aria-label="客户端">
+        <option value="">全部客户端</option>
+        <option v-if="selectedClient&&!clientMap.has(selectedClient)" :value="selectedClient">{{ clientName(selectedClient) }}</option>
+        <option v-for="c of clients" :key="c.id" :value="c.id">{{ c.name }}</option>
+      </select>
+      <input v-if="!selectedDomain" v-model="domain" aria-label="域名" type="search" placeholder="域名关键词" class="domain" maxlength="255"/>
+      <input v-model="type" type="search" aria-label="查询类型" placeholder="类型，如 A" list="qtypes" maxlength="16" />
+      <datalist id="qtypes"><option v-for="t in ['A','AAAA','HTTPS','PTR','TXT','NS','MX','CNAME','SRV']" :key="t">{{ t }}</option></datalist>
+      <input v-model="code" type="search" aria-label="响应码" placeholder="响应码" list="rcodes" maxlength="24" />
+      <datalist id="rcodes"><option v-for="t in ['NOERROR','NXDOMAIN','SERVFAIL','REFUSED','FORMERR']" :key="t">{{ t }}</option></datalist>
+      <button class="btn primary"><Search/>查询</button><button class="icon-btn" type="button" aria-label="重置条件" title="重置条件" @click="reset"><FilterX/></button>
+    </form>
+    <div v-if="error" class="notice danger" role="alert"><CircleAlert/>{{ error }}</div>
+    <div v-else-if="loading" class="notice" role="status"><LoaderCircle class="spin"/>正在读取明细…</div>
+    <Empty v-else-if="!details.length" title="没有匹配的查询明细" hint="请检查筛选条件、查询时间和明细保留期限。" />
+    <template v-else>
+      <div class="log headings"><span>时间 ↓</span><span>客户端</span><span>域名 · 点击分析</span><span>类型</span><span>协议</span><span>响应码</span><span>耗时</span></div>
+      <div class="log" v-for="(row,i) in details" :key="i">
+        <small>{{ stamp(row.time) }}</small><b class="wrap">{{ clientName(row.clientId) }}</b>
+        <button class="link wrap" @click="inspect(row)">{{ row.domain }}</button>
+        <span>{{ row.type }}</span><span>{{ row.protocol }}</span>
+        <span class="badge" :class="{warn:row.rcode!=='NOERROR'}">{{ row.rcode }}</span>
+        <span>{{ ms(row.latencyMs) }} ms</span>
+      </div>
+      <div class="split footer">
+        <small>第 {{ pages.length }} 页 · 本页 {{ details.length }} 条</small>
+        <div class="cluster">
+          <button class="btn" :disabled="pages.length===1" @click="load(pages.length-1)"><ChevronLeft/>上一页</button>
+          <button class="btn" :disabled="!cursor" @click="load(pages.length+1)">下一页<ChevronRight/></button>
+        </div>
+      </div>
+    </template>
+  </section>
+</template>
+<style scoped>
+form input {width:125px;flex:1 1 105px}
+form .domain {flex:2 1 160px}
+select {max-width:200px}
+.log {display:grid;grid-template-columns:94px minmax(86px,1fr) minmax(130px,2.1fr) 60px 52px 116px 80px;gap:11px;align-items:center;padding:13px 6px;font-size:13px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.log .link {justify-content:start;max-width:100%}
+.badge {justify-self:start}
+.log > :last-child{text-align:right}
+.headings {color:var(--dim);background:var(--bg);font-weight:550;border-radius:8px;border-top:0}
+.footer{margin-top:18px}
+@media(max-width:1100px){
+ .log {display:flex;flex-wrap:wrap;gap:8px 14px}
+ .log .link{order:-1;flex-basis:100%;font-size:15px}
+ .headings{display:none}
+ .log small{margin-right:auto}
+}
+@media(max-width:620px){form .domain,select{width:100%;max-width:none;flex-basis:100%}}
+</style>

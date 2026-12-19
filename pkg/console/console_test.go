@@ -1,0 +1,340 @@
+package console
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pmkol/mosdns-x/pkg/dnsstats"
+	"github.com/stretchr/testify/require"
+	bolt "go.etcd.io/bbolt"
+)
+
+const (
+	testURL      = "https://resolver.test/dns-query"
+	localOrigin  = "http://127.0.0.1:9090"
+	testPassword = "test console password"
+)
+
+type browser struct {
+	handler *Console
+	origin  string
+	cookie  *http.Cookie
+	csrf    string
+}
+
+func setup(t *testing.T) (*Console, string) {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, SetPassword(dir, []byte(testPassword)))
+	c, err := Open(dir, testURL)
+	require.NoError(t, err)
+	return c, dir
+}
+
+func (b browser) send(t *testing.T, method, path, body string, status int, customize ...func(*http.Request)) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, b.origin+apiPath+path, strings.NewReader(body))
+	req.Header.Set("Origin", b.origin)
+	req.Header.Set("Content-Type", "application/json")
+	if b.cookie != nil {
+		req.AddCookie(b.cookie)
+	}
+	if b.csrf != "" {
+		req.Header.Set("X-CSRF-Token", b.csrf)
+	}
+	for _, f := range customize {
+		f(req)
+	}
+	w := httptest.NewRecorder()
+	b.handler.ServeHTTP(w, req)
+	require.Equal(t, status, w.Code, "%s %s: %s", method, path, w.Body)
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	require.True(t, json.Valid(w.Body.Bytes()))
+	return w
+}
+
+func login(t *testing.T, c *Console, password string) browser {
+	t.Helper()
+	b := browser{handler: c, origin: localOrigin}
+	w := b.send(t, "POST", "login", fmt.Sprintf(`{"password":%q}`, password), 200)
+	var data struct{ CSRF, PublicURL string }
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &data))
+	require.NotEmpty(t, data.CSRF)
+	require.Equal(t, testURL, data.PublicURL)
+	b.csrf = data.CSRF
+	cookies := w.Result().Cookies()
+	require.Len(t, cookies, 1)
+	b.cookie = cookies[0]
+	require.True(t, b.cookie.HttpOnly)
+	require.Equal(t, http.SameSiteStrictMode, b.cookie.SameSite)
+	require.False(t, b.cookie.Secure)
+	return b
+}
+
+func (b browser) issue(t *testing.T, path, body string) (client, string) {
+	t.Helper()
+	w := b.send(t, "POST", path, body, 200)
+	var data struct {
+		Client client
+		URL    string
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &data))
+	token, ok := strings.CutPrefix(data.URL, testURL+"/")
+	require.True(t, ok)
+	require.Len(t, token, 43)
+	require.NotEmpty(t, data.Client.ID)
+	require.NotEqual(t, token, data.Client.ID)
+	return data.Client, token
+}
+
+func TestAccessLifecycle(t *testing.T) {
+	c, dir := setup(t)
+	b := login(t, c, testPassword)
+	_, ok := c.Authorize(randomToken())
+	require.False(t, ok)
+	first, tok := b.issue(t, "clients", `{"name":"  家中手机  "}`)
+	second, tok2 := b.issue(t, "clients", `{"name":"电脑"}`)
+	path := "clients/" + first.ID
+	require.Equal(t, "家中手机", first.Name)
+	require.NotEqual(t, first.ID, second.ID)
+	require.NotEqual(t, tok, tok2)
+	for _, bad := range []string{"", first.ID, tok + "=", tok[:42], randomToken(), tok + "/"} {
+		_, ok := c.Authorize(bad)
+		require.False(t, ok)
+	}
+	check := func(token, want string) {
+		t.Helper()
+		id, ok := c.Authorize(token)
+		require.Equal(t, want != "", ok)
+		require.Equal(t, want, id)
+	}
+	check(tok, first.ID)
+	c.Seen(first.ID, tok)
+	b.send(t, "POST", "clients", `{"name":"电脑"}`, 409)
+	b.send(t, "POST", "clients", `{"name":"   "}`, 400)
+	b.send(t, "POST", "clients", `{"name":"new","enabled":false}`, 400)
+	b.send(t, "POST", "clients", `{"name":"new"}{}`, 400)
+	b.send(t, "PATCH", path, `{"name":"新手机"}`, 200)
+	b.send(t, "PATCH", path, `{"enabled":false}`, 200)
+	check(tok, "")
+	check(tok2, second.ID)
+	b.send(t, "PATCH", path, `{"enabled":true}`, 200)
+	check(tok, first.ID)
+	reset, next := b.issue(t, path+"/reset", "{}")
+	require.Equal(t, first.ID, reset.ID)
+	require.Equal(t, "新手机", reset.Name)
+	require.Zero(t, reset.LastSeen)
+	c.Seen(first.ID, tok)
+	require.Zero(t, c.current.Load().client(c.current.Load().Clients[first.ID]).LastSeen)
+	check(tok, "")
+	check(next, first.ID)
+	c.Seen(first.ID, next)
+	for _, path := range []string{"clients", "audit", "settings", "session"} {
+		w := b.send(t, "GET", path, "", 200)
+		for _, secret := range []string{tok, tok2, next, testPassword, b.cookie.Value} {
+			require.NotContains(t, w.Body.String(), secret)
+		}
+	}
+	require.NoError(t, c.Close())
+	data, err := os.ReadFile(filepath.Join(dir, "console.db"))
+	require.NoError(t, err)
+	for _, secret := range []string{tok, tok2, next, testPassword, b.cookie.Value, b.csrf} {
+		require.False(t, bytes.Contains(data, []byte(secret)))
+	}
+	require.NoError(t, SetPassword(dir, []byte("offline reset password")))
+	c, err = Open(dir, testURL)
+	require.NoError(t, err)
+	defer c.Close()
+	b.handler = c
+	b.send(t, "GET", "clients", "", 401)
+	b = login(t, c, "offline reset password")
+	check(tok, "")
+	check(next, first.ID)
+	require.Positive(t, c.current.Load().client(c.current.Load().Clients[first.ID]).LastSeen)
+	b.send(t, "DELETE", path, "", 200)
+	check(next, "")
+	check(tok2, second.ID)
+	newPhone, _ := b.issue(t, "clients", `{"name":"新手机"}`)
+	require.NotEqual(t, newPhone.ID, first.ID)
+}
+
+func TestSessionProtection(t *testing.T) {
+	c, _ := setup(t)
+	defer c.Close()
+	anon := browser{handler: c, origin: localOrigin}
+	for _, path := range []string{"clients", "audit", "settings", "session", "summary", "logs"} {
+		anon.send(t, "GET", path, "", 401)
+	}
+	anon.send(t, "POST", "login", "{}", 403, func(r *http.Request) { r.Header.Del("Origin") })
+	anon.send(t, "POST", "login", "{}", 403, func(r *http.Request) { r.Header.Set("Origin", "http://127.0.0.1:9091") })
+	anon.send(t, "POST", "login", "{}", 415, func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") })
+	anon.send(t, "POST", "login", strings.Repeat("a", 8193), 400)
+	anon.send(t, "POST", "clients", "{}", 401)
+	a := login(t, c, testPassword)
+	b := login(t, c, testPassword)
+	a.send(t, "GET", "session", "", 200)
+	a.send(t, "POST", "clients", "{}", 403, func(r *http.Request) { r.Header.Set("X-CSRF-Token", b.csrf) })
+	a.send(t, "POST", "clients", "{}", 403, func(r *http.Request) { r.Header.Set("Origin", "https://wrong.test") })
+	a.send(t, "POST", "password", `{"currentPassword":"incorrect","newPassword":"changed credential"}`, 400)
+	a.send(t, "POST", "password", `{"currentPassword":"test console password","newPassword":"changed credential"}`, 200)
+	for _, s := range []browser{a, b} {
+		s.send(t, "GET", "session", "", 401)
+	}
+	anon.send(t, "POST", "login", `{"password":"test console password"}`, 401)
+	a = login(t, c, "changed credential")
+	b = login(t, c, "changed credential")
+	a.send(t, "POST", "logout", "{}", 200)
+	a.send(t, "GET", "session", "", 401)
+	b.send(t, "GET", "session", "", 200)
+	key := sha256.Sum256([]byte(b.cookie.Value))
+	entry := c.sessions.active[key]
+	entry.expires = time.Now().Add(-time.Hour)
+	c.sessions.active[key] = entry
+	b.send(t, "GET", "session", "", 401)
+	for i := 0; i < 5; i++ {
+		anon.send(t, "POST", "login", `{"password":"wrong"}`, 401)
+	}
+	anon.send(t, "POST", "login", `{"password":"changed credential"}`, 429)
+}
+
+func TestReverseProxy(t *testing.T) {
+	c, _ := setup(t)
+	defer c.Close()
+	b := browser{handler: c, origin: "https://admin.test"}
+	proxy := func(r *http.Request) {
+		r.TLS = nil
+		r.RemoteAddr = "[::1]:4567"
+		r.Header.Set("X-Forwarded-Proto", "https")
+	}
+	login := `{"password":"test console password"}`
+	b.send(t, "POST", "login", login, 403, proxy, func(r *http.Request) { r.RemoteAddr = "192.0.2.1:443" })
+	b.send(t, "POST", "login", login, 403, proxy, func(r *http.Request) { r.Header.Del("X-Forwarded-Proto") })
+	w := b.send(t, "POST", "login", login, 200, proxy)
+	b.cookie = w.Result().Cookies()[0]
+	require.True(t, b.cookie.Secure)
+	b.send(t, "GET", "session", "", 200, proxy)
+	b.origin = localOrigin
+	b.send(t, "GET", "session", "", 401)
+}
+
+func TestStoreClosedOrDamaged(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "console.db")
+	_, err := Open(dir, testURL)
+	require.Error(t, err)
+	require.NoFileExists(t, path)
+	for _, value := range []string{"abc", strings.Repeat(" ", 16), strings.Repeat("x", 257)} {
+		require.Error(t, SetPassword(dir, []byte(value)))
+	}
+	require.NoError(t, SetPassword(dir, []byte(testPassword)))
+	c, err := Open(dir, testURL)
+	require.NoError(t, err)
+	b := login(t, c, testPassword)
+	phone, token := b.issue(t, "clients", `{"name":"手机"}`)
+	// Simulate a transaction failure and verify that the old snapshot survives.
+	require.NoError(t, c.db.Close())
+	b.send(t, "PATCH", "clients/"+phone.ID, `{"enabled":false}`, 500)
+	b.send(t, "POST", "clients/"+phone.ID+"/reset", "{}", 500)
+	b.send(t, "POST", "clients", `{"name":"未保存的设备"}`, 500)
+	b.send(t, "PUT", "settings", `{"logDays":12,"statsDays":30,"logEnabled":false}`, 500)
+	require.NotContains(t, b.send(t, "GET", "clients", "", 200).Body.String(), "未保存的设备")
+	require.JSONEq(t, `{"logDays":7,"statsDays":30,"logEnabled":true}`, b.send(t, "GET", "settings", "", 200).Body.String())
+	// Logging in to clear statistics must remain possible if the audit write fails.
+	b = login(t, c, testPassword)
+	b.send(t, "POST", "clear", `{"target":"all","confirm":true}`, 200)
+	require.Contains(t, b.send(t, "GET", "summary?from=1&to=60", "", 200).Body.String(), "审计记录写入失败")
+	b.send(t, "POST", "logout", "{}", 200)
+	b.send(t, "GET", "session", "", 401)
+	_, ok := c.Authorize(token)
+	require.True(t, ok)
+	require.NoError(t, c.Close())
+	db, err := bolt.Open(path, 0600, nil)
+	require.NoError(t, err)
+	require.NoError(t, db.Update(func(tx *bolt.Tx) error {
+		bucket := tx.Bucket(controlBucket)
+		b := bytes.Clone(bucket.Get(stateKey))
+		b[0] ^= 1
+		return bucket.Put(stateKey, b)
+	}))
+	require.NoError(t, db.Close())
+	_, err = Open(dir, testURL)
+	require.ErrorIs(t, err, errCorrupt)
+	require.ErrorIs(t, SetPassword(dir, []byte(testPassword)), errCorrupt)
+	require.NoError(t, os.Truncate(path, 0))
+	_, err = Open(dir, testURL)
+	require.ErrorIs(t, err, errCorrupt)
+}
+
+func TestConcurrentAuthorization(t *testing.T) {
+	c, _ := setup(t)
+	defer c.Close()
+	b := login(t, c, testPassword)
+	phone, token := b.issue(t, "clients", `{"name":"手机"}`)
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	defer func() { close(stop); wg.Wait() }()
+	for range 3 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					if id, ok := c.Authorize(token); ok {
+						c.Seen(id, token)
+					}
+				}
+			}
+		})
+	}
+	for i := range 12 {
+		enabled := i%2 == 0
+		b.send(t, "PATCH", "clients/"+phone.ID, fmt.Sprintf(`{"enabled":%t}`, enabled), 200)
+		_, ok := c.Authorize(token)
+		require.Equal(t, enabled, ok)
+	}
+}
+
+func TestStatisticsEndpoints(t *testing.T) {
+	c, dir := setup(t)
+	b := login(t, c, testPassword)
+	require.JSONEq(t, `{"logDays":7,"statsDays":30,"logEnabled":true}`, b.send(t, "GET", "settings", "", 200).Body.String())
+	b.send(t, "PUT", "settings", `{"logDays":0,"statsDays":30,"logEnabled":true}`, 400)
+	b.send(t, "PUT", "settings", `{"logDays":1,"statsDays":30,"logEnabled":true}`, 409)
+	b.send(t, "PUT", "settings", `{"logDays":7,"statsDays":10,"logEnabled":false}`, 409)
+	b.send(t, "GET", "summary?from=111&to=111", "", 400)
+	b.send(t, "GET", "logs?from=1&to=20&limit=201", "", 400)
+	b.send(t, "GET", "logs?from=1&to=20&cursor=bad", "", 400)
+	start := time.Now().Truncate(time.Hour)
+	params := fmt.Sprintf("?from=%d&to=%d", start.Unix(), start.Add(time.Hour).Unix())
+	c.Stats().Record(dnsstats.Event{Time: start.Add(time.Second), ClientID: "client", Type: "A", RCode: "NOERROR", Domain: "example.test", Protocol: "DoH"})
+	settings := `{"logDays":1,"statsDays":60,"logEnabled":false,"confirm":true}`
+	b.send(t, "PUT", "settings", settings, 200)
+	c.Stats().Record(dnsstats.Event{Time: start.Add(2 * time.Second), ClientID: "client", Type: "A", RCode: "NOERROR", Domain: "example.test", Protocol: "DoH"})
+	summary := b.send(t, "GET", "summary"+params+"&domain=%3Dexample.test&clientId=client", "", 200)
+	var result struct{ Total int }
+	require.NoError(t, json.Unmarshal(summary.Body.Bytes(), &result))
+	require.Equal(t, 2, result.Total)
+	logs := b.send(t, "GET", "logs"+params+"&type=A&rcode=NOERROR", "", 200)
+	require.Equal(t, 1, strings.Count(logs.Body.String(), "example.test"))
+	b.send(t, "POST", "clear", `{"target":"all"}`, 400)
+	b.send(t, "POST", "clear", `{"target":"logs","confirm":true}`, 200)
+	require.NotContains(t, b.send(t, "GET", "logs"+params, "", 200).Body.String(), "example.test")
+	require.Contains(t, b.send(t, "GET", "summary"+params, "", 200).Body.String(), "example.test")
+	require.NoError(t, c.Close())
+	c, err := Open(dir, testURL)
+	require.NoError(t, err)
+	defer c.Close()
+	b = login(t, c, testPassword)
+	require.JSONEq(t, `{"logDays":1,"statsDays":60,"logEnabled":false}`, b.send(t, "GET", "settings", "", 200).Body.String())
+}

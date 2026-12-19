@@ -23,3 +23,6 @@ release/
 
 # test utils
 testutils/
+
+# Local credentials and query statistics
+console-data/

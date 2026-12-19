@@ -22,6 +22,8 @@ package bundled_upstream
 import (
 	"context"
 	"errors"
+	"net/url"
+	"strings"
 
 	"github.com/miekg/dns"
 	"go.uber.org/zap"
@@ -52,6 +54,18 @@ var nopLogger = zap.NewNop()
 
 var ErrAllFailed = errors.New("all upstreams failed")
 
+func logAddress(addr string) string {
+	if !strings.Contains(addr, "://") {
+		return addr
+	}
+	u, err := url.Parse(addr)
+	if err != nil {
+		return "[invalid address]"
+	}
+	// A DoH URL path can contain a client credential.
+	return u.Scheme + "://" + u.Host
+}
+
 func ExchangeParallel(ctx context.Context, qCtx *query_context.Context, upstreams []Upstream, logger *zap.Logger) (*dns.Msg, error) {
 	if logger == nil {
 		logger = nopLogger
@@ -81,7 +95,7 @@ func ExchangeParallel(ctx context.Context, qCtx *query_context.Context, upstream
 		select {
 		case res := <-c:
 			if res.err != nil {
-				logger.Warn("upstream err", qCtx.InfoField(), zap.String("addr", res.from.Address()))
+				logger.Warn("upstream err", qCtx.InfoField(), zap.String("addr", logAddress(res.from.Address())))
 				continue
 			}
 

@@ -13,6 +13,16 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build and test web console
+        run: |
+          go generate ./web
+          npm test --prefix web
+
       - name: Check version command
         run: |
           go build -o "$RUNNER_TEMP/mosdns" .

@@ -43,13 +43,23 @@ import (
 
 var nopLogger = zap.NewNop()
 
+// Access is installed only on protected HTTPS listeners. A connection can
+// serve requests for different clients, so authorization is per request.
+type Access interface {
+	Authorize(token string) (string, bool)
+	Seen(id, token string)
+	Rejected()
+	Malformed()
+}
+
 type HandlerOpts struct {
 	// DNSHandler is required.
 	DNSHandler dns_handler.Handler
 
 	// Path specifies the query endpoint. If it is empty, Handler
 	// will ignore the request path.
-	Path string
+	Path   string
+	Access Access
 
 	// SrcIPHeader specifies the header that contain client source address.
 	// "True-Client-IP" "X-Real-IP" "X-Forwarded-For" will parse automatically.
@@ -63,6 +73,9 @@ type HandlerOpts struct {
 func (opts *HandlerOpts) Init() error {
 	if opts.DNSHandler == nil {
 		return errors.New("nil dns handler")
+	}
+	if opts.Access != nil && (opts.Path == "" || strings.HasSuffix(opts.Path, "/")) {
+		return errors.New("protected DNS requires a base path without a trailing slash")
 	}
 	if opts.Logger == nil {
 		opts.Logger = nopLogger
@@ -82,7 +95,12 @@ func NewHandler(opts HandlerOpts) (*Handler, error) {
 }
 
 func (h *Handler) warnErr(req Request, err error) {
-	h.opts.Logger.Warn(err.Error(), zap.String("from", req.GetRemoteAddr()), zap.String("method", req.Method()), zap.String("url", req.RequestURI()))
+	// RequestURI includes credentials and, for GET, the DNS question.
+	if h.opts.Access != nil {
+		h.opts.Logger.Warn("protected DNS request failed")
+		return
+	}
+	h.opts.Logger.Warn(err.Error(), zap.String("from", req.GetRemoteAddr()), zap.String("method", req.Method()))
 }
 
 type ResponseWriter interface {
@@ -115,9 +133,43 @@ type TlsInfo struct {
 }
 
 func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
-	// get remote addr from header and request
 	meta := new(C.RequestMeta)
-	if addr, err := getRemoteAddr(req, h.opts.SrcIPHeader); err == nil {
+	access := h.opts.Access
+	var token string
+	if access != nil {
+		w.Header().Set("Cache-Control", "private, no-store")
+		u := req.URL()
+		var ok bool
+		token, ok = strings.CutPrefix(u.Path, h.opts.Path+"/")
+		var id string
+		if ok && req.TLS() != nil && u.RawPath == "" && u.EscapedPath() == u.Path &&
+			token != "" && !strings.Contains(token, "/") {
+			id, ok = access.Authorize(token)
+		}
+		if !ok || id == "" {
+			access.Rejected()
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		meta.SetClientID(id)
+	} else if len(h.opts.Path) != 0 && req.URL().Path != h.opts.Path {
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("invalid request path"))
+		h.warnErr(req, errors.New("invalid request path"))
+		return
+	}
+	if access != nil {
+		// Do not let an authenticated device spoof IP-based plugin rules.
+		if peer, err := netip.ParseAddrPort(req.GetRemoteAddr()); err == nil {
+			meta.SetClientAddr(peer.Addr())
+			if peer.Addr().IsLoopback() && h.opts.SrcIPHeader != "" {
+				ip, _, _ := strings.Cut(req.Header().Get(h.opts.SrcIPHeader), ",")
+				if addr, err := netip.ParseAddr(strings.TrimSpace(ip)); err == nil {
+					meta.SetClientAddr(addr)
+				}
+			}
+		}
+	} else if addr, err := getRemoteAddr(req, h.opts.SrcIPHeader); err == nil {
 		meta.SetClientAddr(addr)
 	}
 
@@ -135,14 +187,22 @@ func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
 		meta.SetProtocol(C.ProtocolHTTP)
 	}
 
-	// check url path
-	if len(h.opts.Path) != 0 && req.URL().Path != h.opts.Path {
-		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte("invalid request path"))
-		h.warnErr(req, fmt.Errorf("invalid request path %s", req.URL().Path))
+	m, err := h.readQuery(w, req)
+	if err != nil {
+		if access != nil {
+			access.Malformed()
+		} else {
+			h.warnErr(req, err)
+		}
 		return
 	}
+	if access != nil {
+		access.Seen(meta.GetClientID(), token)
+	}
+	h.answer(w, req, m, meta)
+}
 
+func (h *Handler) readQuery(w ResponseWriter, req Request) (*dns.Msg, error) {
 	var b []byte
 	var err error
 
@@ -152,8 +212,7 @@ func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
 		if accept == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			w.Write([]byte("missing Accept header"))
-			h.warnErr(req, fmt.Errorf("missing Accept header"))
-			return
+			return nil, errors.New("missing Accept header")
 		}
 		var matched bool
 		for _, v := range strings.Split(accept, ",") {
@@ -166,56 +225,60 @@ func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
 		if !matched {
 			w.WriteHeader(http.StatusBadRequest)
 			w.Write([]byte("invalid Accept header"))
-			h.warnErr(req, fmt.Errorf("invalid Accept header: %s", accept))
-			return
+			return nil, errors.New("invalid Accept header")
 		}
 
 		s := req.URL().Query().Get("dns")
 		if len(s) == 0 {
 			w.WriteHeader(http.StatusBadRequest)
 			w.Write([]byte("no dns param"))
-			h.warnErr(req, fmt.Errorf("no dns param"))
-			return
+			return nil, errors.New("no dns param")
 		}
 
 		b, err = base64.RawURLEncoding.DecodeString(s)
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			w.Write([]byte("invalid dns param"))
-			h.warnErr(req, fmt.Errorf("decode base64 query failed: %s", err))
-			return
+			return nil, err
 		}
 	case http.MethodPost:
 		if contentType := req.Header().Get("Content-Type"); contentType != "application/dns-message" {
 			w.WriteHeader(http.StatusBadRequest)
 			w.Write([]byte("invalid Content-Type header"))
-			h.warnErr(req, fmt.Errorf("invalid Content-Type header: %s", contentType))
-			return
+			return nil, errors.New("invalid Content-Type header")
 		}
 
-		b, err = io.ReadAll(req.Body())
+		b, err = io.ReadAll(io.LimitReader(req.Body(), dns.MaxMsgSize+1))
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			w.Write([]byte("invalid request body"))
-			h.warnErr(req, fmt.Errorf("read request body failed: %s", err))
-			return
+			return nil, err
 		}
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		w.Write([]byte("invalid request method"))
-		h.warnErr(req, fmt.Errorf("invalid method: %s", req.Method()))
-		return
+		return nil, errors.New("invalid method")
 	}
 
 	// read msg
 	m := new(dns.Msg)
+	if len(b) > dns.MaxMsgSize {
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		return nil, errors.New("DNS message too large")
+	}
 	if err := m.Unpack(b); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		w.Write([]byte("invalid request message"))
-		h.warnErr(req, fmt.Errorf("unpack request failed: %s", err))
-		return
+		return nil, err
 	}
+	if h.opts.Access != nil && (m.Response || m.Opcode != dns.OpcodeQuery || len(m.Question) != 1) {
+		w.WriteHeader(http.StatusBadRequest)
+		return nil, errors.New("expected a single DNS question")
+	}
+	return m, nil
+}
 
+func (h *Handler) answer(w ResponseWriter, req Request, m *dns.Msg, meta *C.RequestMeta) {
 	if m.Id != 0 {
 		h.opts.Logger.Debug(fmt.Sprintf("irregular message id: %d", m.Id))
 	}
@@ -238,7 +301,9 @@ func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
 	defer buf.Release()
 
 	w.Header().Set("Content-Type", "application/dns-message")
-	w.Header().Set("Cache-Control", fmt.Sprintf("max-age=%d", dnsutils.GetMinimalTTL(r)))
+	if h.opts.Access == nil {
+		w.Header().Set("Cache-Control", fmt.Sprintf("max-age=%d", dnsutils.GetMinimalTTL(r)))
+	}
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(b); err != nil {
 		h.warnErr(req, fmt.Errorf("write response failed: %s", err))

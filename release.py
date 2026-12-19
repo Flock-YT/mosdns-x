@@ -4,6 +4,7 @@ import datetime
 import logging
 import os
 import subprocess
+import tempfile
 import zipfile
 
 parser = argparse.ArgumentParser()
@@ -50,11 +51,11 @@ envs = [
 ]
 
 
-def go_build():
+def go_build(config_file):
     logger.info(f'building {PROJECT_NAME}')
 
     global envs
-    if args.i:
+    if args.i is not None:
         envs = [envs[args.i]]
 
     VERSION = f'4.6.0'
@@ -62,7 +63,7 @@ def go_build():
     print(f"Using version: {VERSION}")
 
     try:
-        subprocess.check_call('go run ../ config gen config.yaml', shell=True, env=os.environ)
+        subprocess.check_call(['go', 'run', '../', 'config', 'gen', config_file])
     except Exception:
         logger.exception('failed to generate config template')
         raise
@@ -96,21 +97,26 @@ def go_build():
                                  compresslevel=5) as zf:
                 zf.write(bin_filename)
                 zf.write('../README.md', 'README.md')
-                zf.write('./config.yaml', 'config.yaml')
+                zf.write('../docs/console.md', 'docs/console.md')
+                zf.write('../docs/console.yaml', 'docs/console.yaml')
+                zf.write(config_file, 'config.yaml')
                 zf.write('../LICENSE', 'LICENSE')
+                zf.write('../web/dist/web-licenses.md', 'web-licenses.md')
 
-        except subprocess.CalledProcessError as e:
-            logger.error(f'build {zip_filename} failed: {e.args}')
         except Exception:
-            logger.exception('unknown err')
+            logger.exception('build %s failed', zip_filename)
+            raise
 
 
 if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO)
+    subprocess.check_call(['go', 'generate', './web'])
 
     if len(RELEASE_DIR) != 0:
         if not os.path.exists(RELEASE_DIR):
             os.mkdir(RELEASE_DIR)
         os.chdir(RELEASE_DIR)
 
-    go_build()
+    # The config generator refuses to overwrite files. Keep local config intact.
+    with tempfile.TemporaryDirectory() as tmp:
+        go_build(os.path.join(tmp, 'config.yaml'))

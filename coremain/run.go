@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -166,6 +167,17 @@ func loadConfig(filePath string) (*Config, string, error) {
 	if err := expanded.Unmarshal(cfg, decoderOpt); err != nil {
 		return nil, "", fmt.Errorf("failed to unmarshal config: %w", err)
 	}
+	// Viper discards empty maps when flattening. Never let an explicitly
+	// configured but incomplete console silently enable anonymous DNS.
+	if v.InConfig("console") && cfg.Console == nil {
+		return nil, "", fmt.Errorf("console requires public_url")
+	}
+	if c := cfg.Console; c != nil && !filepath.IsAbs(c.DataDir) {
+		if c.DataDir == "" {
+			c.DataDir = "console-data"
+		}
+		c.DataDir = filepath.Join(filepath.Dir(v.ConfigFileUsed()), c.DataDir)
+	}
 	return cfg, v.ConfigFileUsed(), nil
 }
 
@@ -182,6 +194,9 @@ func mergeInclude(cfg *Config, depth int, paths []string) error {
 		subCfg, _, err := loadConfig(subCfgFile)
 		if err != nil {
 			return fmt.Errorf("failed to load sub config, %w", err)
+		}
+		if subCfg.Console != nil {
+			return fmt.Errorf("console must be configured in the main file, not include %q", subCfgFile)
 		}
 		if err := mergeInclude(subCfg, depth, subPaths); err != nil {
 			return err

@@ -28,6 +28,7 @@ import (
 	"github.com/golang/snappy"
 	"github.com/miekg/dns"
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"go.uber.org/zap"
 	"sync"
 
@@ -172,6 +173,17 @@ func newCachePlugin(bp *coremain.BP, args *Args) (*cachePlugin, error) {
 	bp.GetMetricsReg().MustRegister(p.queryTotal, p.hitTotal, p.lazyHitTotal, p.size)
 	p.startBackground()
 	return p, nil
+}
+
+// CacheCounters exposes existing per-instance metrics to the local console.
+// Lazy hits are already included in hits.
+func (c *cachePlugin) CacheCounters() (queries, hits, lazyHits uint64) {
+	value := func(counter prometheus.Counter) uint64 {
+		var metric dto.Metric
+		_ = counter.Write(&metric)
+		return uint64(metric.GetCounter().GetValue())
+	}
+	return value(c.queryTotal), value(c.hitTotal), value(c.lazyHitTotal)
 }
 
 func (c *cachePlugin) Exec(ctx context.Context, qCtx *query_context.Context, next executable_seq.ExecutableChainNode) error {
