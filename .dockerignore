@@ -1,0 +1,14 @@
+**
+!go.mod
+!go.sum
+!LICENSE
+!main.go
+!constant/**/*.go
+!coremain/**/*.go
+!mlog/**/*.go
+!pkg/**/*.go
+!plugin/**/*.go
+!tools/**/*.go
+!web/embed.go
+!web/static/**/*.gz
+**/*_test.go

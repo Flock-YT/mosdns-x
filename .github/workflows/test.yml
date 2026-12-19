@@ -1,30 +1,80 @@
-name: Test mosdns
+name: CI
 
 on:
   push:
+    branches: ['**']
   pull_request:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v4.2.2
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release tag, ancestry and notes
+        if: inputs.version != ''
+        run: |
+          test "$GITHUB_REF" = "refs/tags/$VERSION"
+          git merge-base --is-ancestor HEAD origin/main
+          python3 release.py --version "$VERSION" --check
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Build and test web console
+      - name: Rebuild and test embedded console
         run: |
+          cp -R web/static "$RUNNER_TEMP/committed"
           go generate ./web
+          python3 scripts/check-assets.py "$RUNNER_TEMP/committed"
           npm test --prefix web
-
-      - name: Check version command
+          npm run preview:offline --prefix web
+      - name: Test service and release tooling
         run: |
-          go build -o "$RUNNER_TEMP/mosdns" .
-          "$RUNNER_TEMP/mosdns" version
-      - run: go test ./...
+          python3 -m unittest discover -s scripts
+          go vet ./...
+          go test ./...
+          go test -race ./coremain ./pkg/console ./pkg/dnsstats ./pkg/server/http_handler
+      - name: Test Docker and Compose
+        run: |
+          docker compose config -q
+          docker build --build-arg "VERSION=${VERSION:-dev}" -t mosdns-x:local-check .
+          docker run --rm mosdns-x:local-check version | grep -F "version: v${VERSION#v},"
+          bash scripts/test-compose.sh
+        env:
+          VERSION: ${{ inputs.version || 'dev' }}
+      - name: Package Linux smoke build or all release targets
+        run: |
+          if [[ -n "$VERSION" ]]; then
+            python3 release.py --skip-web --version "$VERSION" --output artifacts
+          else
+            python3 release.py --skip-web -i 2 --output artifacts
+          fi
+          (cd artifacts && sha256sum -c SHA256SUMS)
+          unzip -q artifacts/mosdns-linux-amd64.zip -d "$RUNNER_TEMP/smoke"
+          expected=${VERSION:-vdev}
+          "$RUNNER_TEMP/smoke/mosdns" version | grep -F "version: $expected,"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.version != ''
+        with:
+          name: release-bundles
+          path: artifacts/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5

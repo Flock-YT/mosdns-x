@@ -1,12 +1,11 @@
 ---
-name: Feature request
-about: 希望添加新功能
-title: "[Feature request]"
-labels: ''
-assignees: ''
-
+name: 功能建议
+about: 提出维护版的新功能或体验改进
+title: "[Feature] "
 ---
 
-**希望添加的功能**
+**使用场景和遇到的问题**
 
-<!-- 请详细描述一下该功能作用和使用场景。-->
+**希望实现的行为**
+
+**现有办法及其局限**

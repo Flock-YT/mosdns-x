@@ -1,53 +1,80 @@
 name: Release mosdns-x
 
 on:
-  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  verify:
+    uses: ./.github/workflows/test.yml
+    with:
+      version: ${{ github.ref_name }}
 
-  build-release:
+  image:
+    needs: verify
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      name: ${{ steps.publish.outputs.image }}
     steps:
-      - name: get latest go 1.26 version
-        id: go
-        run: |
-          echo version=$(curl -s https://raw.githubusercontent.com/actions/go-versions/update-versions-manifest-file/versions-manifest.json | grep -oE '"version": "1\.26(\.[0-9]{1,})?"' | head -1 | cut -d':' -f2 | sed 's/ //g; s/"//g') >> $GITHUB_OUTPUT
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          go-version: ${{steps.go.outputs.version}}
-          cache: false
-
-      - uses: actions/checkout@v4.2.2
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Set up Python
-        uses: actions/setup-python@v2
-        with:
-          python-version: '3.8'
-
-      - name: Build
-        run: |
-          echo "TAG_NAME=v$(date +'%y.%m.%d')" >> "$GITHUB_ENV"
-          python ./release.py
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Publish versioned Linux image
+        id: publish
         env:
-          CGO_ENABLED: '0'
-          TZ: Asia/Hong_Kong
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists" >&2
+            exit 1
+          fi
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --build-arg "VERSION=$VERSION" -t "$image" --push .
+          echo "image=$image" >> "$GITHUB_OUTPUT"
 
-      - name: Publish
-        uses: softprops/action-gh-release@v1
+  publish:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: Mosdns-x ${{ env.TAG_NAME }}
-          tag_name: ${{ env.TAG_NAME }}
-          files: './release/mosdns*.zip'
-          prerelease: true
+          name: release-bundles
+      - name: Publish verified archives
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+          IMAGE: ${{ needs.image.outputs.name }}
+        run: |
+          sha256sum -c SHA256SUMS
+          archives=(mosdns-*.zip)
+          test "${#archives[@]}" -eq 13
+          test "$(wc -l < SHA256SUMS)" -eq "${#archives[@]}"
+          test -s RELEASE_NOTES.md
+          printf '\n### Docker\n\n`docker pull %s`\n' "$IMAGE" >> RELEASE_NOTES.md
+          flags=()
+          if [[ "$VERSION" == *-rc.* ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "mosdns-x $VERSION" --notes-file RELEASE_NOTES.md \
+            "${flags[@]}" "${archives[@]}" SHA256SUMS

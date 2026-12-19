@@ -1,122 +1,116 @@
-# !/usr/bin/env python3
+#!/usr/bin/env python3
+"""Build local archives or prepare a tagged GitHub release. Never push from here."""
 import argparse
-import datetime
-import logging
+from datetime import datetime, timezone
+import hashlib
 import os
+from pathlib import Path
+import re
 import subprocess
 import tempfile
 import zipfile
 
-parser = argparse.ArgumentParser()
-parser.add_argument("-upx", action="store_true")
-parser.add_argument("-i", type=int)
-args = parser.parse_args()
-
-PROJECT_NAME = 'mosdns'
-RELEASE_DIR = './release'
-
-logger = logging.getLogger(__name__)
-
-# more info: https://golang.org/doc/install/source
-# [(env : value),(env : value)]
-envs = [
-    [['GOOS', 'darwin'], ['GOARCH', 'amd64']],
-    [['GOOS', 'darwin'], ['GOARCH', 'arm64']],
-    # [['GOOS', 'linux'], ['GOARCH', '386']],
-    [['GOOS', 'linux'], ['GOARCH', 'amd64']],
-    [['GOOS', 'linux'], ['GOARCH', 'amd64'], ['GOAMD64', 'v3']],
-
-    [['GOOS', 'linux'], ['GOARCH', 'arm'], ['GOARM', '5']],
-    [['GOOS', 'linux'], ['GOARCH', 'arm'], ['GOARM', '6']],
-    [['GOOS', 'linux'], ['GOARCH', 'arm'], ['GOARM', '7']],
-    [['GOOS', 'linux'], ['GOARCH', 'arm64']],
-
-    # [['GOOS', 'linux'], ['GOARCH', 'mips'], ['GOMIPS', 'hardfloat']],
-    # [['GOOS', 'linux'], ['GOARCH', 'mips'], ['GOMIPS', 'softfloat']],
-    # [['GOOS', 'linux'], ['GOARCH', 'mipsle'], ['GOMIPS', 'hardfloat']],
-    [['GOOS', 'linux'], ['GOARCH', 'mipsle'], ['GOMIPS', 'softfloat']],
-
-    # [['GOOS', 'linux'], ['GOARCH', 'mips64'], ['GOMIPS64', 'hardfloat']],
-    # [['GOOS', 'linux'], ['GOARCH', 'mips64'], ['GOMIPS64', 'softfloat']],
-    [['GOOS', 'linux'], ['GOARCH', 'mips64le'], ['GOMIPS64', 'hardfloat']],
-    # [['GOOS', 'linux'], ['GOARCH', 'mips64le'], ['GOMIPS64', 'softfloat']],
-
-    [['GOOS', 'linux'], ['GOARCH', 'ppc64le']],
-
-    # [['GOOS', 'freebsd'], ['GOARCH', '386']],
-    [['GOOS', 'freebsd'], ['GOARCH', 'amd64']],
-
-    # [['GOOS', 'windows'], ['GOARCH', '386']],
-    [['GOOS', 'windows'], ['GOARCH', 'amd64']],
-]
+ROOT = Path(__file__).resolve().parent
+VERSION = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-rc\.[1-9][0-9]*)?")
+TARGETS = (
+    "darwin-amd64", "darwin-arm64", "linux-amd64", "linux-amd64-v3",
+    "linux-arm-5", "linux-arm-6", "linux-arm-7", "linux-arm64",
+    "linux-mipsle-softfloat", "linux-mips64le-hardfloat", "linux-ppc64le",
+    "freebsd-amd64", "windows-amd64",
+)
+VARIANTS = {"amd64": "GOAMD64", "arm": "GOARM", "mipsle": "GOMIPS", "mips64le": "GOMIPS64"}
+FILES = ("README.md", "LICENSE", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md",
+         "docs/console.md", "docs/console.yaml", "docs/deployment.md", "docs/release.md",
+         "compose.yaml")
+CONSTANT = "github.com/pmkol/mosdns-x/constant"
 
 
-def go_build(config_file):
-    logger.info(f'building {PROJECT_NAME}')
+def notes_for(tag, text):
+    if not VERSION.fullmatch(tag):
+        raise ValueError("expected vX.Y.Z or vX.Y.Z-rc.N")
+    sections = re.split(r"^## (.+)$", text, flags=re.MULTILINE)
+    titles = sections[1::2]
+    if titles.count(tag) != 1:
+        raise ValueError(f"expected exactly one '## {tag}' in CHANGELOG.md")
+    body = sections[2::2][titles.index(tag)].strip()
+    if not any(line.startswith("- ") and line[2:].strip() for line in body.splitlines()):
+        raise ValueError("release notes require at least one change")
+    return body + "\n"
 
-    global envs
-    if args.i is not None:
-        envs = [envs[args.i]]
 
-    VERSION = f'4.6.0'
-    BuildTime = f'{datetime.datetime.now().strftime("%y.%m.%d")}'
-    print(f"Using version: {VERSION}")
+def build(target, version, stamp, work, config, upx):
+    system, arch, *variant = target.split("-")
+    env = {key: value for key, value in os.environ.items() if key not in VARIANTS.values()}
+    env.update(GOOS=system, GOARCH=arch, CGO_ENABLED="0")
+    if variant:
+        env[VARIANTS[arch]] = variant[0]
+    binary = work / ("mosdns.exe" if system == "windows" else "mosdns")
+    flags = f"-s -w -buildid= -X {CONSTANT}.Version={version} -X {CONSTANT}.BuildTime={stamp}"
+    subprocess.run(["go", "build", "-mod=readonly", "-trimpath", "-ldflags", flags,
+                    "-o", binary, "."], cwd=ROOT, env=env, check=True)
+    if upx:
+        subprocess.run(["upx", "-9", "-q", binary], check=True)
+    archive = work / f"mosdns-{target}.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=5) as z:
+        z.write(binary, binary.name)
+        z.write(config, "config.yaml")
+        for name in FILES:
+            z.write(ROOT / name, name)
+        for image in sorted((ROOT / "docs/images").glob("*.png")):
+            z.write(image, image.relative_to(ROOT))
+        z.write(ROOT / "web/dist/web-licenses.md", "web-licenses.md")
+    with zipfile.ZipFile(archive) as z:
+        if z.testzip():
+            raise ValueError(f"corrupt archive: {archive.name}")
+    return archive
 
-    try:
-        subprocess.check_call(['go', 'run', '../', 'config', 'gen', config_file])
-    except Exception:
-        logger.exception('failed to generate config template')
-        raise
 
-    for env in envs:
-        os_env = os.environ.copy()  # new env
-
-        s = PROJECT_NAME
-        for pairs in env:
-            os_env[pairs[0]] = pairs[1]  # add env
-            s = s + '-' + pairs[1]
-        zip_filename = s + '.zip'
-
-        suffix = '.exe' if os_env['GOOS'] == 'windows' else ''
-        bin_filename = PROJECT_NAME + suffix
-
-        logger.info(f'building {zip_filename}')
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", help="vX.Y.Z or vX.Y.Z-rc.N, defaults to a dev build")
+    parser.add_argument("--check", action="store_true", help="validate tag and print release notes only")
+    parser.add_argument("--output", type=Path, help="default: release/<version> or release/dev")
+    parser.add_argument("--skip-web", action="store_true", help="use the current go generate ./web output")
+    parser.add_argument("-upx", action="store_true")
+    parser.add_argument("-i", type=int, choices=range(len(TARGETS)), help="single target index")
+    args = parser.parse_args()
+    if args.check and not args.version:
+        parser.error("--check needs --version")
+    if args.version:
         try:
-            subprocess.check_call(
-                f'go build -ldflags "-s -w -buildid= -X github.com/pmkol/mosdns-x/constant.Version={VERSION} -X github.com/pmkol/mosdns-x/constant.BuildTime={BuildTime}" -trimpath -o {bin_filename} ../', shell=True,
-                env=os_env)
+            notes = notes_for(args.version, (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+        except ValueError as exc:
+            parser.error(str(exc))
+        if args.check:
+            print(notes, end="")
+            return
+    version = args.version[1:] if args.version else "dev"
+    targets = TARGETS if args.i is None else (TARGETS[args.i],)
+    out = args.output or ROOT / "release" / (args.version or "dev")
+    if out.exists() and any(out.glob("*.zip")):
+        parser.error(f"{out} contains archives, choose a fresh --output directory")
+    if not args.skip_web:
+        subprocess.run(["go", "generate", "./web"], cwd=ROOT, check=True)
+    out.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%y.%m.%d")
+    with tempfile.TemporaryDirectory(dir=out) as folder:
+        work = Path(folder).resolve()
+        config = work / "config.yaml"
+        subprocess.run(["go", "run", ".", "config", "gen", config], check=True, cwd=ROOT)
+        archives = []
+        for target in targets:
+            print("Building", target, flush=True)
+            archives.append(build(target, version, stamp, work, config, args.upx))
+        manifest = work / "SHA256SUMS"
+        manifest.write_text("".join(
+            f"{hashlib.sha256(a.read_bytes()).hexdigest()}  {a.name}\n" for a in archives
+        ), encoding="ascii")
+        for item in [*archives, manifest]:
+            item.replace(out / item.name)
+        if args.version:
+            (out / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
+    print(out)
 
-            if args.upx:
-                try:
-                    subprocess.check_call(f'upx -9 -q {bin_filename}', shell=True, stderr=subprocess.DEVNULL,
-                                          stdout=subprocess.DEVNULL)
-                except subprocess.CalledProcessError as e:
-                    logger.error(f'upx failed: {e.args}')
 
-            with zipfile.ZipFile(zip_filename, mode='w', compression=zipfile.ZIP_DEFLATED,
-                                 compresslevel=5) as zf:
-                zf.write(bin_filename)
-                zf.write('../README.md', 'README.md')
-                zf.write('../docs/console.md', 'docs/console.md')
-                zf.write('../docs/console.yaml', 'docs/console.yaml')
-                zf.write(config_file, 'config.yaml')
-                zf.write('../LICENSE', 'LICENSE')
-                zf.write('../web/dist/web-licenses.md', 'web-licenses.md')
-
-        except Exception:
-            logger.exception('build %s failed', zip_filename)
-            raise
-
-
-if __name__ == '__main__':
-    logging.basicConfig(level=logging.INFO)
-    subprocess.check_call(['go', 'generate', './web'])
-
-    if len(RELEASE_DIR) != 0:
-        if not os.path.exists(RELEASE_DIR):
-            os.mkdir(RELEASE_DIR)
-        os.chdir(RELEASE_DIR)
-
-    # The config generator refuses to overwrite files. Keep local config intact.
-    with tempfile.TemporaryDirectory() as tmp:
-        go_build(os.path.join(tmp, 'config.yaml'))
+if __name__ == "__main__":
+    main()

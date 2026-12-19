@@ -26,3 +26,13 @@ testutils/
 
 # Local credentials and query statistics
 console-data/
+
+# Local deployment and packaging
+/runtime/
+/.env
+/private.yaml
+/config.yaml
+/fullchain.pem
+/privkey.pem
+/mosdns
+__pycache__/

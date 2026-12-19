@@ -1,0 +1,19 @@
+services:
+  mosdns:
+    image: ${MOSDNS_IMAGE:-mosdns-x:local}
+    build:
+      context: .
+      args:
+        VERSION: ${MOSDNS_VERSION:-dev}
+    # The console only listens on loopback. Use the Linux host's network namespace.
+    network_mode: host
+    user: "${MOSDNS_UID:-10001}:${MOSDNS_GID:-10001}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./runtime:/config:ro
+      - ./runtime/console-data:/config/console-data:rw
+    restart: unless-stopped
+    stop_grace_period: 30s
