@@ -18,6 +18,8 @@ class ImageTests(unittest.TestCase):
                 images.digest("example:tag")
             run.return_value = subprocess.CompletedProcess([], 1, "", "MANIFEST_UNKNOWN: missing")
             self.assertIsNone(images.digest("example:tag"))
+            run.return_value = subprocess.CompletedProcess([], 1, "", "NAME_UNKNOWN: Unknown name")
+            self.assertIsNone(images.digest("example:tag"))
 
     def test_never_replace_a_conflicting_version(self):
         with patch("release_images.digest", return_value="other"), patch("subprocess.run") as run:

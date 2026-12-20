@@ -15,7 +15,7 @@ def digest(ref):
     if result.returncode == 0:
         return result.stdout.strip()
     # Fail closed on authentication, network and registry errors.
-    if "MANIFEST_UNKNOWN:" in result.stderr:
+    if "MANIFEST_UNKNOWN:" in result.stderr or "NAME_UNKNOWN:" in result.stderr:
         return None
     raise RuntimeError(result.stderr)
 
