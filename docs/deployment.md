@@ -76,17 +76,17 @@ printf 'MOSDNS_UID=%s\nMOSDNS_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 
 ### 2. 选择镜像来源
 
-**本地构建**需要完整源码，使用仓库已提交的 `web/static`。若改动过前端，先在源码根目录运行 `go generate ./web`。
-
-```sh
-docker compose build
-```
-
-**使用已发布的镜像**时，先在 [Releases](https://github.com/Flock-YT/mosdns-x/releases) 确认目标版本和镜像可用。把以下一行加入 `.env`，将示例版本替换为目标标签，然后运行 `docker compose pull mosdns`。下载镜像时无需本地编译。
+**使用已发布的镜像**时，先在 [Releases](https://github.com/Flock-YT/mosdns-x/releases) 选择目标版本。将以下一行加入 `.env`，按需替换版本号，然后执行 `docker compose pull mosdns`。
 
 ```dotenv
-MOSDNS_IMAGE=ghcr.io/flock-yt/mosdns-x:v1.0.0-rc.1
+MOSDNS_IMAGE=flockyt/mosdns-x:v1.0.0-rc.1
 ```
+
+[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.0.0-rc.1`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
+
+首个正式版发布后，`latest` 跟随最高正式版。候选版必须指定完整版本号。为便于回滚，建议固定版本。仓库更新不会自动替换运行中的容器，升级请按[备份、升级与回滚](#备份升级与回滚)操作。
+
+**本地构建**时使用完整源码，移除 `.env` 中的远程镜像设置并执行 `unset MOSDNS_IMAGE`。若改动过前端，先在源码根目录运行 `go generate ./web`，再执行 `docker compose build`。
 
 ### 3. 初始化并启动
 
@@ -97,7 +97,7 @@ docker compose ps
 docker compose logs --tail 40 mosdns
 ```
 
-`admin-password` 也可用于重置密码，操作前需停止服务。不要在每次启动时重置密码。发布镜像支持 Linux amd64 和 arm64，只使用完整版本标签。
+`admin-password` 也可用于重置密码，操作前需停止服务。不要在每次启动时重置密码。
 
 如果只使用 Docker CLI，可在相同目录直接构建并运行。以下命令与 Compose 方案二选一，需使用非 root 用户准备好上述运行目录。
 

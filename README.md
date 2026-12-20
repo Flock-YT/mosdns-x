@@ -5,7 +5,7 @@
 
 **用一台 DNS 转发器管理多台设备的访问权限，查看每台设备的解析记录。** 管理员为每个客户端生成独立的加密 DNS 链接。设备丢失时，可以只停用这条链接，其他设备照常解析。
 
-[下载发行包](https://github.com/Flock-YT/mosdns-x/releases) · [部署与升级](docs/deployment.md) · [控制台配置](docs/console.md) · [更新日志](CHANGELOG.md) · [参与开发](CONTRIBUTING.md)
+[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) · [下载发行包](https://github.com/Flock-YT/mosdns-x/releases) · [部署与升级](docs/deployment.md) · [控制台配置](docs/console.md) · [更新日志](CHANGELOG.md) · [参与开发](CONTRIBUTING.md)
 
 ![运行概览，展示最近 24 小时查询趋势、峰值、客户端与域名排行](docs/images/overview.png)
 
@@ -63,12 +63,24 @@ cp docs/console.yaml private.yaml
 
 打开 [本机控制台](http://127.0.0.1:9090/)，登录后选择「添加客户端」。把完整链接填入支持自定义 DoH 路径的设备，访问一个新域名，确认设备显示「已接入」。链接只展示一次，持有者即可使用。
 
-### Linux Docker Compose
+### Docker 镜像
 
-在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。此例从本地源码构建，首次发布前也可使用。
+[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 [GHCR](https://github.com/Flock-YT/mosdns-x/pkgs/container/mosdns-x) 提供相同的 Linux amd64、arm64 镜像。可直接下载候选版并检查版本。
 
 ```sh
-docker compose build
+docker pull flockyt/mosdns-x:v1.0.0-rc.1
+docker run --rm flockyt/mosdns-x:v1.0.0-rc.1 version
+```
+
+也可使用 `ghcr.io/flock-yt/mosdns-x:v1.0.0-rc.1`。首个正式版发布后，`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
+
+### Linux Docker Compose
+
+在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例在当前终端指定镜像。长期部署可把同一设置写入 `.env`。
+
+```sh
+export MOSDNS_IMAGE=flockyt/mosdns-x:v1.0.0-rc.1
+docker compose pull mosdns
 docker compose run --rm --pull never mosdns admin-password -c config.yaml
 docker compose up -d --no-build --pull never
 ```

@@ -7,15 +7,19 @@
 | 事件 | 检查与输出 |
 | --- | --- |
 | 推送分支、提交 PR | 前后端测试、静态资源一致性、容器与 Linux 发行包验证。无发布权限 |
-| 推送 `v1.0.0-rc.1` 形式的标签 | 运行完整检查，发布同名镜像和 GitHub 预发布版，不占用 Latest |
-| 推送 `v1.0.0` 形式的标签 | 运行完整检查，发布同名镜像和 GitHub 正式版 |
+| 推送 `v1.0.0-rc.1` 形式的标签 | 检查通过后先创建 GitHub 预发布版，再发布两份同名镜像，跳过 `latest` |
+| 推送 `v1.0.0` 形式的标签 | 检查通过后先创建 GitHub 正式版，再发布同名镜像。只有最高正式版更新两端的 `latest` |
 | 其他以 v 开头的标签 | 如版本格式错误、日志缺失或提交未进入 main，检查失败，不执行发布 |
 
 版本采用 `v主版本.次版本.修订号`。破坏兼容性的变更递增主版本，兼容功能递增次版本，修复递增修订号。候选版本从 `-rc.1` 起递增。版本号不带前导零，候选序号必须是正整数。上游日期标签仅用于追溯，**不要批量推送本地所有标签**。
 
 ## 首次启用
 
-- 确认 Actions 可用，仓库或组织允许工作流使用所列 Actions，并允许发布任务写入 Packages 和 Releases。工作流使用自动提供的 `GITHUB_TOKEN`。
+1. 在 Docker Hub 创建公开仓库 [flockyt/mosdns-x](https://hub.docker.com/r/flockyt/mosdns-x)。在 [Docker 账号设置](https://app.docker.com/settings/personal-access-tokens) 中生成独立的、有期限的 Repo Read & Write 令牌，关闭删除和云沙箱权限。个人令牌作用于该账号管理的仓库，不能限制到单个镜像。
+2. 在 GitHub 仓库的 Settings → Secrets and variables → Actions 中，将仓库变量 `DOCKERHUB_USERNAME` 设为 `flockyt`，将令牌保存为仓库密钥 `DOCKERHUB_TOKEN`。到期前创建新令牌，替换密钥，验证新令牌可用后撤销旧令牌。切勿把令牌写入源码、日志或工单。
+3. 确认以下 GitHub 设置。
+
+- 确认 Actions 可用，仓库或组织允许工作流使用所列 Actions，并允许发布任务写入 Packages 和 Releases。GHCR 使用自动提供的 `GITHUB_TOKEN`。仅镜像任务登录 Docker Hub。
 - 建议在仓库规则中保护 `main`，要求 PR 通过 CI 的 `check`。对 `v*` 标签限制创建权限，禁止更新和删除。仓库设置需由维护者在 GitHub 单独启用。
 - 确认 GHCR 同名包的写权限。首次发布后检查包的可见性，计划公开分发时用未登录环境实际拉取验证。
 - 启用 GitHub 私密漏洞报告，见 [SECURITY.md](../SECURITY.md)。
@@ -48,11 +52,29 @@ git tag -a "$version" -m "mosdns-x $version" &&
 git push "$remote" "refs/tags/$version"
 ```
 
-5. 查看 Actions 的 `verify → image → publish`。验证任务用只读权限重新测试、构建 13 个 ZIP、生成 `SHA256SUMS` 和版本说明，并测试 Linux amd64 包的实际版本。镜像任务发布 Linux amd64 和 arm64 到 `ghcr.io/flock-yt/mosdns-x:<完整标签>`。发布任务重新校验附件，提取的日志正文和镜像命令一起进入 Release。镜像不设置浮动标签。
-6. 验收发布页，核对预发布标记、13 个包和校验清单。下载一个包校验并运行 `mosdns version`。核对镜像标签、架构与可见性，按[部署验收](deployment.md#remote)确认登录和缺少凭证时的拒绝行为。
+5. 查看 Actions 的 `verify → publish → image`。验证任务以只读权限测试、构建 13 个 ZIP、生成 `SHA256SUMS` 和版本说明。发布任务重新校验附件，创建 GitHub Release 并给出两个仓库的下载命令。镜像任务构建 Linux amd64 和 arm64 镜像并推送到 GHCR，按摘要复制完整镜像索引到 Docker Hub。发布任务串行运行，防止不同版本同时修改 `latest`。
+6. 检查预发布标记、13 个包和校验清单。下载一个包校验并运行 `mosdns version`。确认两个仓库的镜像索引摘要一致，在未登录环境拉取并检查版本，再按[部署验收](deployment.md#remote)验证服务。
+
+```sh
+for image in flockyt/mosdns-x ghcr.io/flock-yt/mosdns-x; do
+  docker buildx imagetools inspect "$image:$version"
+  docker pull "$image:$version"
+  docker run --rm "$image:$version" version
+done
+```
+
+## 首次同步和补发
+
+在 [Release mosdns-x](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml) 选择 Run workflow，分支选 `main`，输入完整版本号。也可执行以下命令。
+
+```sh
+gh workflow run release.yml --ref main -f version=v1.0.0-rc.1
+```
+
+手动同步仅处理已有的公开 Release 和 GHCR 镜像，检查两种架构的源码提交与 Git 标签相符。它不会重新构建、推送 Git 标签或修改 Release。Docker Hub 同名镜像已存在时，摘要相同则跳过，冲突则停止。只有最高正式版可以补齐两端的 `latest`。
 
 ## 失败与回退
 
-- 检查失败时镜像和 Release 均不会发布。临时服务故障可在原运行记录中重跑失败任务。源码、工作流或日志需要修改时，提交修复并使用新版本号。
-- 镜像和 GitHub Release 分两步发布。镜像已发布但 Release 失败时，先检查是否已有同名草稿或公开版本。确认没有公开版本和冲突草稿后，在构建附件有效期内仅重跑失败的发布任务。附件保留 5 天。不要覆盖已有的公开文件。
-- 已发布版本有问题时，标注受影响版本和临时回退办法，按[回滚步骤](deployment.md#备份升级与回滚)恢复上一版本并发布修正版。保留原标签和校验清单。
+- 验证失败时不会发布。若创建 Release 失败，先检查同名草稿和已发布版本。确认没有冲突后，在验证附件的 5 天保留期内重跑失败任务。不要覆盖已发布文件。
+- Release 已发布但镜像失败时，修复权限或网络后在原运行记录中只重跑失败任务。若 GHCR 已有同版本镜像，也可从 `main` 手动同步。镜像任务失败期间，Release 仍可下载，两个仓库可能暂时不同步。
+- 源码或发布内容需要修正时，保留旧标签和校验清单，提交修复并发布新版本。标注受影响版本和临时回退办法，按[回滚步骤](deployment.md#备份升级与回滚)恢复上一版本。
