@@ -79,10 +79,10 @@ printf 'MOSDNS_UID=%s\nMOSDNS_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 **使用已发布的镜像**时，先在 [Releases](https://github.com/Flock-YT/mosdns-x/releases) 选择目标版本。将以下一行加入 `.env`，按需替换版本号，然后执行 `docker compose pull mosdns`。
 
 ```dotenv
-MOSDNS_IMAGE=flockyt/mosdns-x:v1.0.0
+MOSDNS_IMAGE=flockyt/mosdns-x:v1.1.0
 ```
 
-[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.0.0`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
+[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.1.0`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
 
 `latest` 跟随最高正式版。候选版必须指定完整版本号。为便于回滚，建议固定版本。仓库更新不会自动替换运行中的容器，升级请按[备份、升级与回滚](#备份升级与回滚)操作。
 

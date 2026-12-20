@@ -251,7 +251,8 @@ func TestConsoleDoH(t *testing.T) {
 	}
 	base := cfg.Console.PublicURL
 	query(h2, base, "empty.example.", "GET", 403)
-	api("POST", "users", `{"name":"张三"}`, &alice)
+	api("POST", "users", `{"name":"张三","token":"Alice-Home_1"}`, &alice)
+	require.Equal(t, base+"/Alice-Home_1", alice.URL)
 	api("POST", "users", `{"name":"李四"}`, &bob)
 	for _, bad := range []string{base + "/unknown", alice.URL + "/", strings.Replace(alice.URL, "/private/", "/private%2F", 1)} {
 		query(h2, bad, "no.example.", "POST", 403)
@@ -275,7 +276,11 @@ func TestConsoleDoH(t *testing.T) {
 	require.True(t, query(h2, bob.URL, "error.example.", "GET", 403), "test must reuse the same connection")
 	query(h3, bob.URL, "error.example.", "POST", 403)
 	old := alice.URL
-	api("POST", "users/"+alice.User.ID+"/reset", "{}", &alice)
+	api("POST", "users/"+alice.User.ID+"/reset", `{"token":"Alice-Home_2"}`, &alice)
+	require.Equal(t, base+"/Alice-Home_2", alice.URL)
+	var current issued
+	api("POST", "users/"+alice.User.ID+"/reveal", "{}", &current)
+	require.Equal(t, alice, current)
 	query(h2, old, "www.example.", "POST", 403)
 	query(h3, old, "www.example.", "GET", 403)
 	query(h3, alice.URL, "ok.example.", "GET", 200)

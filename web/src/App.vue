@@ -8,7 +8,7 @@ import {
 import { api, session, booting, bootError, initSession, errorText } from './api'
 import {
   pages, page, busy, error, refreshed, summary, useConsole, refresh, ready,
-  notify, message, showWizard, go, type Page,
+  notify, message, showAddUser, go, type Page,
 } from './state'
 import { time } from './format'
 import Login from './Login.vue'
@@ -17,7 +17,7 @@ import ThemeButton from './components/ThemeButton.vue'
 import Scope from './components/Scope.vue'
 import StorageNotice from './components/StorageNotice.vue'
 
-const Wizard = defineAsyncComponent(() => import('./components/Wizard.vue'))
+const UserLinkDialog = defineAsyncComponent(() => import('./components/UserLinkDialog.vue'))
 const sections = {
   overview: { icon: LayoutDashboard, view: defineAsyncComponent(() => import('./pages/Overview.vue')) },
   analysis: { icon: Activity, view: defineAsyncComponent(() => import('./pages/Analysis.vue')) },
@@ -94,7 +94,7 @@ onMounted(initSession)
           </span>
           <button class="icon-btn" aria-label="刷新数据" title="刷新数据" :disabled="busy" @click="refresh()"><RefreshCw :class="{spin:busy}" /></button>
           <ThemeButton />
-          <button v-if="page === 'overview' || page === 'users'" class="btn primary" @click="showWizard = true">
+          <button v-if="page === 'overview' || page === 'users'" class="btn primary" @click="showAddUser = true">
             <Plus />添加用户
           </button>
         </div>
@@ -112,7 +112,7 @@ onMounted(initSession)
         </div>
       </div>
     </main>
-    <Wizard v-if="showWizard" @close="showWizard=false" />
+    <UserLinkDialog v-if="showAddUser" @close="showAddUser=false" />
     <Transition><div v-if="message" class="toast row" role="status"><CheckCircle2 />{{ message }}</div></Transition>
   </div>
 </template>

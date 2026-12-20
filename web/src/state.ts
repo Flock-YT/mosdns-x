@@ -88,7 +88,7 @@ export const ready = ref(false)
 const usersLoaded = ref(false)
 export const refreshed = ref(0)
 export const refreshVersion = ref(0)
-export const showWizard = ref(false)
+export const showAddUser = ref(false)
 export const message = ref('')
 let noticeTimer: number
 export function notify(s: string) {
@@ -167,7 +167,7 @@ export function useConsole() {
       users.value = []
       settings.value = undefined
       ready.value = false
-      showWizard.value = false
+      showAddUser.value = false
       setPeriod(86400)
       message.value = ''
       busy.value = false

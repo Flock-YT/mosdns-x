@@ -79,6 +79,7 @@ func (c *Console) routes() {
 	add("POST", "users", c.editUser)
 	add("PATCH", "users/{id}", c.editUser)
 	add("POST", "users/{id}/reset", c.editUser)
+	add("POST", "users/{id}/reveal", c.revealLink)
 	add("DELETE", "users/{id}", c.editUser)
 	add("GET", "settings", c.settings)
 	add("PUT", "settings", c.settings)

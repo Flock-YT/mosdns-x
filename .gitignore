@@ -26,6 +26,7 @@ testutils/
 
 # Local credentials and query statistics
 console-data/
+token.key
 
 # Local deployment and packaging
 /runtime/

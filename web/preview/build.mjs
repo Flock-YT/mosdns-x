@@ -35,12 +35,10 @@ const offline = {
         return substitute(source, 'id="login-password"', 'id="login-password" readonly')
           .replace("const password = ref('')", "const password = ref('demo')")
           .replace('登录控制台', '进入离线预览')
-      case 'src/components/Wizard.vue': {
-        const wizard = substitute(source, 'await navigator.clipboard.writeText(issued.value.url)', '/* Simulation only. */')
-          .replace('已配置，验证连接', '模拟验证连接')
-          .replace('已复制', '已模拟复制').replace(" : '复制'", " : '模拟复制'")
-        const demo = substitute(wizard, '请在每台设备的加密 DNS 设置中选择 DNS over HTTPS，填入完整链接。', '演示链接仅用于预览，无法实际解析。')
-        return substitute(demo, '请在「{{ name }}」已配置的任一设备上打开一个新网站。', '正在模拟「{{ name }}」的首次查询…')
+      case 'src/components/UserLinkDialog.vue': {
+        const demo = substitute(source, 'await navigator.clipboard.writeText(issued.value.url)', '/* Simulation only. */')
+          .replace('已复制', '已模拟复制').replace("'复制链接'", "'模拟复制'")
+        return substitute(demo, '请将完整链接填入设备的加密 DNS 设置。请勿与他人共享。', '演示链接仅用于预览，无法实际解析。')
       }
     }
   },

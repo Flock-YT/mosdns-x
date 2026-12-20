@@ -18,6 +18,7 @@ export function initSession() {
 let users = ['张三','李四','王小明','陈晨','林夕','赵六'].map((name,i) => ({
   name, id:'demo-'+i, createdAt:start-(174+i)*3600, lastSeen:start-[2,44,15,47,288,1900][i], enabled:i<5,
 }))
+const tokens = new Map(users.map(user=>[user.id,'preview-'+user.id]))
 let serial = users.length
 let settings = {logDays:7, statsDays:30, logEnabled:true}
 let statsSince = 0
@@ -128,11 +129,22 @@ export async function api(path,method='GET',body={}) {
   if(body.name && users.some(c=>c.id!==id && c.name.toLowerCase()===body.name.toLowerCase()))
     throw Error('已有同名用户，请换一个名称。')
   let user=users.find(c=>c.id===id)
+  if(route.endsWith('/reveal')) {
+    audit('查看用户链接',user.name)
+    return {user:{...user},url:publicURL+'/'+tokens.get(id)}
+  }
+  const token = body.token || 'preview-'+crypto.randomUUID()
+  if(method==='POST'){
+    if(!/^[A-Za-z0-9_-]{8,128}$/.test(token))throw Error('Token 须为 8 到 128 个字符，仅可使用英文字母、数字、短横线和下划线')
+    if(tokens.get(id)===token)throw Error('新 Token 不能与当前 Token 相同')
+    if([...tokens.values()].includes(token))throw Error('该 Token 已被使用，请换一个')
+  }
   if(!id){
     user={id:'demo-'+serial++,name:body.name,enabled:true,lastSeen:0,createdAt:now()}
     users.unshift(user)
   }
   if(method==='DELETE'){
+    tokens.delete(id)
     users=users.filter(c=>c.id!==id)
     audit('删除用户',user.name)
     return {}
@@ -142,12 +154,8 @@ export async function api(path,method='GET',body={}) {
     audit(body.name?'重命名用户':body.enabled?'启用用户':'停用用户',user.name)
     return {user:{...user}}
   }
-  audit(id?'重置用户凭证':'添加用户',user.name)
+  audit(id?'更换用户 Token':'添加用户',user.name)
+  tokens.set(user.id,token)
   user.lastSeen=0
-  setTimeout(()=>{
-    if(!user.enabled || !users.includes(user))return
-    user.lastSeen=now()
-    events.unshift({time:user.lastSeen,userId:user.id,domain:'example.org',type:'A',rcode:'NOERROR',protocol:'DoH',latencyMs:18,skipLog:!settings.logEnabled})
-  },6000)
-  return {user:{...user},url:publicURL+'/preview-'+user.id+'-'+now()}
+  return {user:{...user},url:publicURL+'/'+token}
 }

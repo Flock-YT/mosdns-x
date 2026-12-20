@@ -408,3 +408,105 @@ func TestLogsIncludeWriteFailureEvenWhenEmpty(t *testing.T) {
 		require.NotContains(t, w.Body.String(), "hidden.test")
 	}
 }
+
+func TestManageToken(t *testing.T) {
+	c, dir := setup(t)
+	b := login(t, c, testPassword)
+	const token = "Home_One-2026"
+	body := `{"name":"Home","token":"` + token + `"}`
+	w := b.send(t, "POST", "users", body, 200)
+	var result struct {
+		User user
+		URL  string
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	require.Equal(t, testURL+"/"+token, result.URL)
+	id := result.User.ID
+	path := "users/" + id
+	reveal := path + "/reveal"
+	anon := browser{handler: c, origin: localOrigin}
+	anon.send(t, "POST", reveal, "{}", 401)
+	b.send(t, "POST", reveal, "{}", 403, func(r *http.Request) { r.Header.Del("X-CSRF-Token") })
+	b.send(t, "POST", "users/missing/reveal", "{}", 404)
+	b.send(t, "PATCH", path, `{"name":"Home 2"}`, 200)
+	require.Contains(t, b.send(t, "POST", reveal, "{}", 200).Body.String(), result.URL)
+	for _, bad := range []string{"abcdefg", "bad token", "user/test", "https://dns.test/path", "Token中文", strings.Repeat("a", 129), token} {
+		b.send(t, "POST", path+"/reset", fmt.Sprintf(`{"token":%q}`, bad), 400)
+	}
+	got, ok := c.Authorize(token)
+	require.True(t, ok)
+	require.Equal(t, id, got)
+	_, ok = c.Authorize(strings.ToLower(token))
+	require.False(t, ok)
+	b.send(t, "PATCH", path, `{"enabled":false}`, 200)
+	b.send(t, "POST", "users", `{"name":"Another","token":"Home_One-2026"}`, 409)
+	other, random := b.issue(t, "users", `{"name":"Another","token":""}`)
+	b.send(t, "POST", "users/"+other.ID+"/reset", `{"token":"Home_One-2026"}`, 409)
+	got, ok = c.Authorize(random)
+	require.True(t, ok)
+	require.Equal(t, other.ID, got)
+	b.send(t, "POST", path+"/reset", `{"token":"Next_123"}`, 200)
+	_, ok = c.Authorize("Next_123")
+	require.False(t, ok)
+	b.send(t, "PATCH", path, `{"enabled":true}`, 200)
+	_, ok = c.Authorize(token)
+	require.False(t, ok)
+	for _, endpoint := range []string{"users", "audit"} {
+		w := b.send(t, "GET", endpoint, "", 200)
+		require.NotContains(t, w.Body.String(), token)
+		require.NotContains(t, w.Body.String(), "Next_123")
+	}
+	require.NoError(t, c.Close())
+	data, err := os.ReadFile(filepath.Join(dir, "console.db"))
+	require.NoError(t, err)
+	for _, secret := range []string{token, "Next_123", random} {
+		require.False(t, bytes.Contains(data, []byte(secret)))
+	}
+	require.NoError(t, SetPassword(dir, []byte("new admin password")))
+	c, err = Open(dir, testURL)
+	require.NoError(t, err)
+	defer c.Close()
+	b = login(t, c, "new admin password")
+	require.Contains(t, b.send(t, "POST", reveal, "{}", 200).Body.String(), testURL+"/Next_123")
+	require.Contains(t, b.send(t, "POST", "users/"+other.ID+"/reveal", "{}", 200).Body.String(), random)
+	_, next := b.issue(t, path+"/reset", `{"token":""}`)
+	_, ok = c.Authorize("Next_123")
+	require.False(t, ok)
+	got, ok = c.Authorize(next)
+	require.True(t, ok)
+	require.Equal(t, id, got)
+}
+
+func TestUnavailableTokenKey(t *testing.T) {
+	c, dir := setup(t)
+	u, token := login(t, c, testPassword).issue(t, "users", `{"name":"Alice"}`)
+	require.NoError(t, c.Close())
+	keyPath := filepath.Join(dir, tokenKeyFile)
+	key, err := os.ReadFile(keyPath)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(keyPath))
+	for _, wrong := range [][]byte{nil, bytes.Repeat([]byte{1}, 32)} {
+		if wrong != nil {
+			require.NoError(t, os.WriteFile(keyPath, wrong, 0600))
+		}
+		c, err = Open(dir, testURL)
+		require.NoError(t, err)
+		got, ok := c.Authorize(token)
+		require.True(t, ok)
+		require.Equal(t, u.ID, got)
+		b := login(t, c, testPassword)
+		for _, op := range []string{"reveal", "reset"} {
+			b.send(t, "POST", "users/"+u.ID+"/"+op, "{}", 503)
+		}
+		require.NoError(t, c.Close())
+		if wrong == nil {
+			require.NoFileExists(t, keyPath)
+		}
+	}
+	require.NoError(t, os.WriteFile(keyPath, key, 0600))
+	c, err = Open(dir, testURL)
+	require.NoError(t, err)
+	defer c.Close()
+	_, got := login(t, c, testPassword).issue(t, "users/"+u.ID+"/reveal", "{}")
+	require.Equal(t, token, got)
+}

@@ -80,3 +80,22 @@ test('reapplying a rolling preset refreshes the current minute without loading s
   assert.equal(state.refreshVersion.value, version + 1)
   assert.ok(calls.every(url => !url.startsWith('/api/v1/summary?')))
 })
+
+test('preview keeps tokens out of the list and supports viewing and changing links without a query', async () => {
+  const token = 'example-home_1'
+  const {user, url} = await preview('users', 'POST', {name:'新用户', token})
+  const path = 'users/'+user.id
+  assert.equal(url, 'https://dns.example.invalid/dns-query/'+token)
+  assert.equal(user.lastSeen, 0)
+  assert.equal((await preview(path+'/reveal','POST')).url, url)
+  assert.ok(!JSON.stringify(await preview('users')).includes(token))
+  await preview(path,'PATCH',{enabled:false})
+  await assert.rejects(preview('users','POST',{name:'重复',token}),/已被使用/)
+  await assert.rejects(preview(path+'/reset','POST',{token:'bad/path'}),/Token/)
+  assert.equal((await preview(path+'/reveal','POST')).url, url)
+  const changed = await preview(path+'/reset','POST',{token:''})
+  assert.notEqual(changed.url, url)
+  assert.equal(changed.user.enabled, false)
+  assert.equal((await preview(path+'/reveal','POST')).url, changed.url)
+  await preview(path,'DELETE')
+})

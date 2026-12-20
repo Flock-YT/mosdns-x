@@ -3,7 +3,6 @@ package console
 import (
 	"cmp"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +43,20 @@ func checkName(cfg config, id, name string) error {
 	return nil
 }
 
+func (c *Console) revealLink(r *request) (any, error) {
+	s := c.current.Load()
+	rec, ok := s.Users[r.PathValue("id")]
+	if !ok {
+		return nil, &apiError{404, "该用户已删除或不存在"}
+	}
+	token, err := rec.openToken(c.tokenCipher)
+	if err != nil {
+		return nil, err
+	}
+	c.audit("查看用户链接", userDetail(rec.User, nil))
+	return map[string]any{"user": s.user(rec), "url": c.publicURL + "/" + token}, nil
+}
+
 func (c *Console) editUser(r *request) (any, error) {
 	cfg := c.current.Load().clone()
 	id := r.PathValue("id")
@@ -60,11 +73,13 @@ func (c *Console) editUser(r *request) (any, error) {
 	case http.MethodPost:
 		if id == "" {
 			var input struct {
-				Name string `json:"name"`
+				Name  string `json:"name"`
+				Token string `json:"token"`
 			}
 			if err := r.decode(&input); err != nil {
 				return nil, err
 			}
+			token = input.Token
 			action = "添加用户"
 			id = rand.Text()
 			rec.User = user{ID: id, Name: strings.TrimSpace(input.Name), Enabled: true, CreatedAt: time.Now().Unix()}
@@ -72,11 +87,24 @@ func (c *Console) editUser(r *request) (any, error) {
 				return nil, err
 			}
 		} else {
-			action = "重置用户凭证"
+			var input struct {
+				Token string `json:"token"`
+			}
+			if len(r.body) > 0 {
+				if err := r.decode(&input); err != nil {
+					return nil, err
+				}
+			}
+			token = input.Token
+			action = "更换用户 Token"
 			rec.User.LastSeen = 0
 		}
-		token = randomToken()
-		rec.Digest = sha256.Sum256([]byte(token))
+		if token == "" {
+			token = randomToken()
+		}
+		if err := c.setToken(&rec, token); err != nil {
+			return nil, err
+		}
 	case http.MethodPatch:
 		var input struct {
 			Name    *string `json:"name"`

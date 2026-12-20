@@ -29,7 +29,7 @@
 | 使用场景 | 上游基线 | Flock-YT 维护版 |
 | --- | --- | --- |
 | 常规 DNS 转发 | 插件流水线，支持 UDP、TCP、DoT、DoQ、DoH 和 DoH3 | 省略 `console` 时保留原监听方式 |
-| 多用户接入 | 通过配置和插件设置规则 | 可选单管理员控制台，按专属链接识别用户，可停用用户、重置凭证或删除用户 |
+| 多用户接入 | 通过配置和插件设置规则 | 可选单管理员控制台，按专属链接识别用户，可自定义、更换或复制链接，也可停用或删除用户 |
 | 排查异常流量 | 日志、指标及查询统计插件 | 内置趋势、热力图、失败排行、按用户和域名联动查询、管理审计 |
 | 数据保留 | 按日志和插件配置管理 | 可单独关闭查询明细，网页调整明细与汇总保留期，默认 7 天和 30 天 |
 | 转发与缓存 | 并行转发与缓存插件 | 增加智能上游选择、分支负载调度、活跃缓存续期和 ECS 缓存 |
@@ -61,25 +61,25 @@ cp docs/console.yaml private.yaml
 ./mosdns start -c private.yaml
 ```
 
-打开 [本机控制台](http://127.0.0.1:9090/)，登录后选择「添加用户」。输入用户名，将完整链接填入该用户各台设备的加密 DNS 设置。设备需支持自定义 DoH 路径。在任一设备上访问一个新域名，确认「用户管理」中该用户显示「已接入」。链接只展示一次，请妥善保存，不要跨用户共享。
+打开 [本机控制台](http://127.0.0.1:9090/)，登录后选择「添加用户」。输入用户名，可自定义 Token，留空则随机生成。保存后即可复制链接，填入该用户各台设备的加密 DNS 设置。设备需支持自定义 DoH 路径。在「用户管理」中可随时查看、复制链接或更换 Token。更换后原链接立即失效。
 
 ### Docker 镜像
 
 [Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 [GHCR](https://github.com/Flock-YT/mosdns-x/pkgs/container/mosdns-x) 提供相同的 Linux amd64、arm64 镜像。可直接下载正式版并检查版本。
 
 ```sh
-docker pull flockyt/mosdns-x:v1.0.0
-docker run --rm flockyt/mosdns-x:v1.0.0 version
+docker pull flockyt/mosdns-x:v1.1.0
+docker run --rm flockyt/mosdns-x:v1.1.0 version
 ```
 
-也可使用 `ghcr.io/flock-yt/mosdns-x:v1.0.0`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
+也可使用 `ghcr.io/flock-yt/mosdns-x:v1.1.0`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
 
 ### Linux Docker Compose
 
 在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例在当前终端指定镜像。长期部署可把同一设置写入 `.env`。
 
 ```sh
-export MOSDNS_IMAGE=flockyt/mosdns-x:v1.0.0
+export MOSDNS_IMAGE=flockyt/mosdns-x:v1.1.0
 docker compose pull mosdns
 docker compose run --rm --pull never mosdns admin-password -c config.yaml
 docker compose up -d --no-build --pull never

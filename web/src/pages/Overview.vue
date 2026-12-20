@@ -2,7 +2,7 @@
 import { defineAsyncComponent, computed } from 'vue'
 import { ArrowRight, Activity, Clock3, UsersRound, ShieldX, CircleGauge, Timer, TriangleAlert, ArrowUpRight, Zap, Plus } from '@lucide/vue'
 import RankList from '../components/RankList.vue'
-import { summary, users, showWizard, filtered, interval, setCustom, go, selectedUser, selectedDomain, userName, selectUser } from '../state'
+import { summary, users, showAddUser, filtered, interval, setCustom, go, selectedUser, selectedDomain, userName, selectUser } from '../state'
 import { bucketBounds, num, short, period, ms, percent, span } from '../format'
 const Trend = defineAsyncComponent(() => import('../components/Trend.vue'))
 const data = computed(() => summary.value!)
@@ -37,7 +37,7 @@ function inspect() {
             <button class="btn" @click="inspect">{{ zoom ? '分析峰值' : '查看日志' }} <ArrowRight /></button>
           </template>
           <template v-else>
-            <button v-if="!users.length" class="btn" @click="showWizard=true"><Plus />添加第一位用户</button>
+            <button v-if="!users.length" class="btn" @click="showAddUser=true"><Plus />添加第一位用户</button>
             <a v-else class="btn" href="#users">查看用户<ArrowRight /></a>
           </template>
         </div>

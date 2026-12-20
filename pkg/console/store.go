@@ -3,6 +3,7 @@ package console
 
 import (
 	"bytes"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -43,8 +44,9 @@ type user struct {
 }
 
 type credential struct {
-	User   user
-	Digest [sha256.Size]byte
+	User        user
+	Digest      [sha256.Size]byte
+	SealedToken string
 }
 
 type config struct {
@@ -70,6 +72,7 @@ type Console struct {
 	db               *bolt.DB
 	stats            *dnsstats.Store
 	publicURL        string
+	tokenCipher      cipher.AEAD
 	router           *http.ServeMux
 	current          atomic.Pointer[snapshot]
 	write            sync.Mutex
@@ -240,7 +243,7 @@ func appendAudit(tx *bolt.Tx, action, detail string) error {
 	return b.Put(binary.BigEndian.AppendUint64(nil, n), data)
 }
 
-// For login, logout and data cleanup only. A full disk must not lock the
+// For actions that do not change the configuration. A full disk must not lock the
 // administrator out of the tools needed to free space. Configuration changes
 // still require the audit and the new policy to commit in the same transaction.
 func (c *Console) audit(action, detail string) {
@@ -325,12 +328,18 @@ func Open(dir, publicURL string) (*Console, error) {
 		db.Close()
 		return nil, err
 	}
+	// A lost encryption key must not interrupt digest-based DNS access.
+	tokenCipher, err := loadTokenCipher(dir, cfg.Users)
+	if err != nil && !errors.Is(err, errTokenKey) {
+		db.Close()
+		return nil, err
+	}
 	stats, err := dnsstats.Open(filepath.Join(dir, "statistics"), cfg.Settings)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	c := &Console{db: db, stats: stats, publicURL: strings.TrimSuffix(publicURL, "/")}
+	c := &Console{db: db, stats: stats, tokenCipher: tokenCipher, publicURL: strings.TrimSuffix(publicURL, "/")}
 	c.current.Store(s)
 	c.routes()
 	return c, nil
@@ -352,7 +361,7 @@ func (c *Console) Close() error {
 
 // Authorize checks the exact, case-sensitive encoding of the supplied token.
 func (c *Console) Authorize(token string) (string, bool) {
-	if len(token) != 43 {
+	if !validToken(token) {
 		return "", false
 	}
 	b := c.current.Load().byDigest[sha256.Sum256([]byte(token))]
