@@ -35,8 +35,7 @@ type browser struct {
 func setup(t *testing.T) (*Console, string) {
 	t.Helper()
 	dir := t.TempDir()
-	require.NoError(t, SetPassword(dir, []byte(testPassword)))
-	c, err := Open(dir, testURL)
+	c, err := Open(dir, testURL, Credentials{Password: testPassword})
 	require.NoError(t, err)
 	return c, dir
 }
@@ -66,7 +65,7 @@ func (b browser) send(t *testing.T, method, path, body string, status int, custo
 func login(t *testing.T, c *Console, password string) browser {
 	t.Helper()
 	b := browser{handler: c, origin: localOrigin}
-	w := b.send(t, "POST", "login", fmt.Sprintf(`{"password":%q}`, password), 200)
+	w := b.send(t, "POST", "login", fmt.Sprintf(`{"username":"root","password":%q}`, password), 200)
 	var data struct{ CSRF, PublicURL string }
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &data))
 	require.NotEmpty(t, data.CSRF)
@@ -151,12 +150,12 @@ func TestAccessLifecycle(t *testing.T) {
 	for _, secret := range []string{tok, tok2, next, testPassword, b.cookie.Value, b.csrf} {
 		require.False(t, bytes.Contains(data, []byte(secret)))
 	}
-	require.NoError(t, SetPassword(dir, []byte("offline reset password")))
-	c, err = Open(dir, testURL)
+	c, err = Open(dir, testURL, Credentials{Password: "offline reset password"})
 	require.NoError(t, err)
 	defer c.Close()
 	b.handler = c
 	b.send(t, "GET", "users", "", 401)
+	b.send(t, "POST", "login", `{"username":"root","password":"test console password"}`, 401)
 	b = login(t, c, "offline reset password")
 	check(tok, "")
 	check(next, first.ID)
@@ -185,14 +184,11 @@ func TestSessionProtection(t *testing.T) {
 	a.send(t, "GET", "session", "", 200)
 	a.send(t, "POST", "users", "{}", 403, func(r *http.Request) { r.Header.Set("X-CSRF-Token", b.csrf) })
 	a.send(t, "POST", "users", "{}", 403, func(r *http.Request) { r.Header.Set("Origin", "https://wrong.test") })
-	a.send(t, "POST", "password", `{"currentPassword":"incorrect","newPassword":"changed credential"}`, 400)
-	a.send(t, "POST", "password", `{"currentPassword":"test console password","newPassword":"changed credential"}`, 200)
-	for _, s := range []browser{a, b} {
-		s.send(t, "GET", "session", "", 401)
-	}
+	a.send(t, "POST", "password", "{}", 404)
 	anon.send(t, "POST", "login", `{"password":"test console password"}`, 401)
-	a = login(t, c, "changed credential")
-	b = login(t, c, "changed credential")
+	anon.send(t, "POST", "login", `{"username":"root"}`, 401)
+	anon.send(t, "POST", "login", `{"username":"admin","password":"test console password"}`, 401)
+	anon.send(t, "POST", "login", `{"username":"root","password":"test console password"}`, 200)
 	a.send(t, "POST", "logout", "{}", 200)
 	a.send(t, "GET", "session", "", 401)
 	b.send(t, "GET", "session", "", 200)
@@ -202,9 +198,9 @@ func TestSessionProtection(t *testing.T) {
 	c.sessions.active[key] = entry
 	b.send(t, "GET", "session", "", 401)
 	for i := 0; i < 5; i++ {
-		anon.send(t, "POST", "login", `{"password":"wrong"}`, 401)
+		anon.send(t, "POST", "login", `{"username":"wrong","password":"test console password"}`, 401)
 	}
-	anon.send(t, "POST", "login", `{"password":"changed credential"}`, 429)
+	anon.send(t, "POST", "login", `{"username":"root","password":"test console password"}`, 429)
 }
 
 func TestReverseProxy(t *testing.T) {
@@ -216,7 +212,7 @@ func TestReverseProxy(t *testing.T) {
 		r.RemoteAddr = "[::1]:4567"
 		r.Header.Set("X-Forwarded-Proto", "https")
 	}
-	login := `{"password":"test console password"}`
+	login := `{"username":"root","password":"test console password"}`
 	b.send(t, "POST", "login", login, 403, proxy, func(r *http.Request) { r.RemoteAddr = "192.0.2.1:443" })
 	b.send(t, "POST", "login", login, 403, proxy, func(r *http.Request) { r.Header.Del("X-Forwarded-Proto") })
 	w := b.send(t, "POST", "login", login, 200, proxy)
@@ -230,14 +226,15 @@ func TestReverseProxy(t *testing.T) {
 func TestStoreClosedOrDamaged(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "console.db")
-	_, err := Open(dir, testURL)
+	_, err := Open(dir, testURL, Credentials{})
 	require.Error(t, err)
 	require.NoFileExists(t, path)
 	for _, value := range []string{"abc", strings.Repeat(" ", 16), strings.Repeat("x", 257)} {
-		require.Error(t, SetPassword(dir, []byte(value)))
+		_, err := Open(dir, testURL, Credentials{Password: value})
+		require.Error(t, err)
+		require.NoFileExists(t, path)
 	}
-	require.NoError(t, SetPassword(dir, []byte(testPassword)))
-	c, err := Open(dir, testURL)
+	c, err := Open(dir, testURL, Credentials{Password: testPassword})
 	require.NoError(t, err)
 	b := login(t, c, testPassword)
 	alice, token := b.issue(t, "users", `{"name":"张三"}`)
@@ -267,40 +264,42 @@ func TestStoreClosedOrDamaged(t *testing.T) {
 		return bucket.Put(stateKey, b)
 	}))
 	require.NoError(t, db.Close())
-	_, err = Open(dir, testURL)
+	_, err = Open(dir, testURL, Credentials{Password: testPassword})
 	require.ErrorIs(t, err, errCorrupt)
-	require.ErrorIs(t, SetPassword(dir, []byte(testPassword)), errCorrupt)
 	require.NoError(t, os.Truncate(path, 0))
-	_, err = Open(dir, testURL)
+	_, err = Open(dir, testURL, Credentials{Password: testPassword})
 	require.ErrorIs(t, err, errCorrupt)
 }
 
 func TestIncompatibleStoreIsNotReinitialized(t *testing.T) {
-	dir := t.TempDir()
-	db, created, err := openDB(dir, true)
-	require.NoError(t, err)
-	require.True(t, created)
-	require.NoError(t, db.Update(func(tx *bolt.Tx) error {
-		if _, err := tx.CreateBucket(auditBucket); err != nil {
-			return err
-		}
-		b, err := tx.CreateBucket(controlBucket)
-		if err != nil {
-			return err
-		}
-		return b.Put([]byte("v1"), []byte("previous record"))
-	}))
-	require.NoError(t, db.Close())
+	for _, version := range []string{"v1", "v2"} {
+		t.Run(version, func(t *testing.T) {
+			dir := t.TempDir()
+			db, created, err := openDB(dir)
+			require.NoError(t, err)
+			require.True(t, created)
+			require.NoError(t, db.Update(func(tx *bolt.Tx) error {
+				if _, err := tx.CreateBucket(auditBucket); err != nil {
+					return err
+				}
+				b, err := tx.CreateBucket(controlBucket)
+				if err != nil {
+					return err
+				}
+				return b.Put([]byte(version), []byte("previous record"))
+			}))
+			require.NoError(t, db.Close())
 
-	path := filepath.Join(dir, "console.db")
-	before, err := os.ReadFile(path)
-	require.NoError(t, err)
-	_, err = Open(dir, testURL)
-	require.ErrorIs(t, err, errCorrupt)
-	require.ErrorIs(t, SetPassword(dir, []byte(testPassword)), errCorrupt)
-	after, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
+			path := filepath.Join(dir, "console.db")
+			before, err := os.ReadFile(path)
+			require.NoError(t, err)
+			_, err = Open(dir, testURL, Credentials{Password: testPassword})
+			require.ErrorIs(t, err, errCorrupt)
+			after, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+		})
+	}
 }
 
 func TestConcurrentAuthorization(t *testing.T) {
@@ -360,7 +359,7 @@ func TestStatisticsEndpoints(t *testing.T) {
 	require.NotContains(t, b.send(t, "GET", "logs"+params, "", 200).Body.String(), "example.test")
 	require.Contains(t, b.send(t, "GET", "summary"+params, "", 200).Body.String(), "example.test")
 	require.NoError(t, c.Close())
-	c, err := Open(dir, testURL)
+	c, err := Open(dir, testURL, Credentials{Password: testPassword})
 	require.NoError(t, err)
 	defer c.Close()
 	b = login(t, c, testPassword)
@@ -462,8 +461,7 @@ func TestManageToken(t *testing.T) {
 	for _, secret := range []string{token, "Next_123", random} {
 		require.False(t, bytes.Contains(data, []byte(secret)))
 	}
-	require.NoError(t, SetPassword(dir, []byte("new admin password")))
-	c, err = Open(dir, testURL)
+	c, err = Open(dir, testURL, Credentials{Password: "new admin password"})
 	require.NoError(t, err)
 	defer c.Close()
 	b = login(t, c, "new admin password")
@@ -489,7 +487,7 @@ func TestUnavailableTokenKey(t *testing.T) {
 		if wrong != nil {
 			require.NoError(t, os.WriteFile(keyPath, wrong, 0600))
 		}
-		c, err = Open(dir, testURL)
+		c, err = Open(dir, testURL, Credentials{Password: testPassword})
 		require.NoError(t, err)
 		got, ok := c.Authorize(token)
 		require.True(t, ok)
@@ -504,7 +502,7 @@ func TestUnavailableTokenKey(t *testing.T) {
 		}
 	}
 	require.NoError(t, os.WriteFile(keyPath, key, 0600))
-	c, err = Open(dir, testURL)
+	c, err = Open(dir, testURL, Credentials{Password: testPassword})
 	require.NoError(t, err)
 	defer c.Close()
 	_, got := login(t, c, testPassword).issue(t, "users/"+u.ID+"/reveal", "{}")

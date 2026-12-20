@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { ArrowRight, Eye, EyeOff, KeyRound, LockKeyhole, AlertCircle } from '@lucide/vue'
+import { ArrowRight, Eye, EyeOff, UserRound, KeyRound, LockKeyhole, AlertCircle } from '@lucide/vue'
 import { api, session, errorText, type Session } from './api'
 import Brand from './components/Brand.vue'
 import ThemeButton from './components/ThemeButton.vue'
+const username = ref('')
 const password = ref('')
 const pending = ref(false)
 const shown = ref(false)
 const error = ref('')
 async function login() {
-  if (!password.value || pending.value) return
+  if (!username.value || !password.value || pending.value) return
   error.value = ''
   pending.value = true
   try {
-    session.value = await api<Session>('login', 'POST', { password: password.value })
+    session.value = await api<Session>('login', 'POST', { username: username.value, password: password.value })
     password.value = ''
   } catch (e) {
     error.value = errorText(e)
@@ -50,12 +51,19 @@ async function login() {
           <div class="tile"><LockKeyhole :size="23" /></div>
           <h1>管理员登录</h1>
           <div>
-            <input type="hidden" autocomplete="username" value="admin" aria-label="账户" readonly>
+            <label for="login-username">管理员账号</label>
+            <div class="login-field">
+              <UserRound />
+              <input id="login-username" v-model="username" type="text" autocomplete="username" autocapitalize="none"
+                spellcheck="false" placeholder="请输入账号" required autofocus>
+            </div>
+          </div>
+          <div>
             <label for="login-password">管理密码</label>
-            <div class="pass-field">
+            <div class="login-field">
               <KeyRound />
               <input id="login-password" v-model="password" :type="shown ? 'text' : 'password'" autocomplete="current-password"
-                placeholder="请输入密码" required autofocus>
+                placeholder="请输入密码" required>
               <button class="icon-btn" type="button" :aria-label="shown ? '隐藏密码' : '显示密码'" @click="shown = !shown">
                 <EyeOff v-if="shown" /><Eye v-else />
               </button>
@@ -67,7 +75,7 @@ async function login() {
           </button>
           <details>
             <summary>忘记密码？</summary>
-            <p>先停止服务，在同一工作目录使用 <code>mosdns admin-password -c config.yaml</code> 重置密码，然后重新启动服务。</p>
+            <p>请在主配置文件的 <code>console</code> 中更新密码或密码哈希，然后重启服务。</p>
           </details>
         </form>
       </section>
@@ -98,17 +106,17 @@ async function login() {
 .tagline { margin-top:clamp(48px,6vw,68px); color:white; font-size:clamp(32px,4vw,43px); font-weight:650; line-height:1.38; letter-spacing:-1px }
 .tagline::before { content:""; display:block; width:36px; height:3px; border-radius:2px; background:var(--mint); margin-bottom:16px }
 .network { position:absolute; width:134%; left:50%; top:77%; transform:translate(-50%,-50%); z-index:-1; mask-image:linear-gradient(transparent 9%,#000 34%) }
-.login-form { display:grid; place-items:center; position:relative; padding:76px clamp(26px,5vw,70px) 62px }
+.login-form { display:grid; place-items:center; position:relative; padding:68px clamp(26px,5vw,70px) 46px }
 .theme-place { position:absolute; top:20px; left:24px; right:24px }
 .theme-place .brand { visibility:hidden }
-.stack { width:100%; gap:23px }
+.stack { width:100%; gap:18px }
 .tile {width:50px;height:50px;border-radius:17px}
 h1 { font-size:27px }
-.pass-field {position:relative}
-.pass-field > svg {position:absolute; left:15px; top:15px; color:var(--dim)}
-.pass-field button {position:absolute;top:5px;right:6px}
-.pass-field input,.login-form .primary{min-height:48px}
-.pass-field input { padding:10px 48px 10px 44px }
+.login-field {position:relative}
+.login-field > svg {position:absolute; left:15px; top:15px; color:var(--dim)}
+.login-field button {position:absolute;top:5px;right:6px}
+.login-field input,.login-form .primary{min-height:48px}
+.login-field input { padding:10px 48px 10px 44px }
 details { font-size:13px;color:var(--dim) }
 summary {cursor:pointer;list-style:none;text-align:center}
 summary:hover {color:var(--blue)}

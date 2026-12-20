@@ -27,9 +27,12 @@ import (
 
 // ConsoleConfig opts every DNS listener into per-request authorization.
 type ConsoleConfig struct {
-	Listen    string `yaml:"listen"`
-	PublicURL string `yaml:"public_url"`
-	DataDir   string `yaml:"data_dir"`
+	Username     string `yaml:"username"`
+	Password     string `yaml:"password"`
+	PasswordHash string `yaml:"password_hash"`
+	Listen       string `yaml:"listen"`
+	PublicURL    string `yaml:"public_url"`
+	DataDir      string `yaml:"data_dir"`
 }
 
 type Config struct {

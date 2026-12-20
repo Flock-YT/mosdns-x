@@ -25,7 +25,7 @@ let statsSince = 0
 let logsSince = 0
 const entries = [
   ['管理员登录','控制台',7],['修改保留策略','明细 7 天，汇总 30 天',1800],['停用用户','赵六',1850],
-  ['添加用户','李四',29000],['初始化管理员','本机命令行',547200],
+  ['添加用户','李四',29000],['初始化控制台','创建空白名单',547200],
 ].map(([action,detail,ago])=>({time:start-ago,action,detail}))
 function audit(action,detail){ entries.unshift({time:now(),action,detail}) }
 

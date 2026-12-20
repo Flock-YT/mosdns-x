@@ -27,7 +27,8 @@ test('login and user update use same-origin JSON, CSRF is present only on authen
     record.push({path, ...options})
     return Response.json(path.endsWith('/login') ? data : {})
   }
-  session.value = await api('login','POST',{password:'example-only'})
+  session.value = await api('login','POST',{username:'root',password:'example-only'})
+  assert.deepEqual(JSON.parse(record[0].body), {username:'root',password:'example-only'})
   await api('users')
   await api('users/alice','PATCH',{enabled:false})
   await api('users/alice','DELETE')
@@ -53,8 +54,8 @@ test('a late error from a prior request cannot end a newer session', async () =>
 })
 
 test('an API validation error preserves the current login', async () => {
-  globalThis.fetch = async () => Response.json({error:'当前密码不正确'},{status:400})
+  globalThis.fetch = async () => Response.json({error:'用户名不能为空'},{status:400})
   session.value = {csrf:'demo',publicURL:''}
-  await assert.rejects(api('password','POST',{}),/当前密码不正确/)
+  await assert.rejects(api('users','POST',{}),/用户名不能为空/)
   assert.ok(session.value)
 })

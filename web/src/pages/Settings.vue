@@ -2,18 +2,15 @@
 import { ref, computed, watch } from 'vue'
 import { Check, CircleAlert, Database, Link2, Trash2, CalendarClock, HardDrive, LockKeyhole } from '@lucide/vue'
 import { api, session, errorText, type Settings } from '../api'
-import { settings, summary, notify, refresh, go } from '../state'
-import { size, validPassword } from '../format'
+import { settings, summary, notify, refresh } from '../state'
+import { size } from '../format'
 import DialogBox from '../components/DialogBox.vue'
 
 const storage = computed(()=>summary.value?.storage)
 const draft = ref<Settings>({...settings.value!})
 const clearLabels = {logs:'查询明细', stats:'汇总统计', all:'查询明细和汇总统计'}
 const target = ref<keyof typeof clearLabels>('logs')
-const confirmAction = ref<'save'|'clear'|'password'>()
-const oldPassword = ref('')
-const newPassword = ref('')
-const repeated = ref('')
+const confirmAction = ref<'save'|'clear'>()
 const error = ref('')
 const busy = ref(false)
 const changed = computed(()=>draft.value.logDays!==settings.value!.logDays || draft.value.statsDays!==settings.value!.statsDays || draft.value.logEnabled!==settings.value!.logEnabled)
@@ -23,15 +20,10 @@ const loss = computed(()=>{
   if(draft.value.statsDays<settings.value!.statsDays)parts.push(draft.value.statsDays+' 天前的汇总统计')
   return parts.join('、')
 })
-const pwdError = computed(()=>{
-  if(newPassword.value&&!validPassword(newPassword.value))return '新密码应为 12 到 256 字节，不能全为空格。'
-  if(repeated.value && newPassword.value !== repeated.value)return '两次输入的新密码不一致。'
-  return ''
-})
 watch(settings,(s,prev)=>{
   if (s && (!prev || (draft.value.logDays === prev.logDays && draft.value.statsDays === prev.statsDays && draft.value.logEnabled === prev.logEnabled))) draft.value = {...s}
 })
-function ask(action:'save'|'clear'|'password'){
+function ask(action:'save'|'clear'){
   error.value=''
   confirmAction.value=action
 }
@@ -40,13 +32,6 @@ async function submit(){
   busy.value=true
   error.value=''
   try{
-    if(confirmAction.value==='password'){
-      await api('password','POST',{currentPassword:oldPassword.value,newPassword:newPassword.value})
-      oldPassword.value='';newPassword.value='';repeated.value=''
-      go('overview')
-      session.value=null
-      return
-    }
     if(confirmAction.value==='clear'){
       await api('clear','POST',{target:target.value,confirm:true})
       notify('已清理'+clearLabels[target.value]+'。')
@@ -112,28 +97,22 @@ async function submit(){
           <button class="btn" :disabled="busy" @click="ask('clear')"><Trash2/>清理数据</button>
         </div>
       </section>
-      <form class="panel stack" @submit.prevent="ask('password')">
-        <div class="row"><span class="tile sand"><LockKeyhole/></span><h2>修改管理员密码</h2></div>
-        <input type="hidden" autocomplete="username" value="admin" aria-label="账户" readonly />
-        <div><label for="p0">当前密码</label><input id="p0" v-model="oldPassword" type="password" required autocomplete="current-password"/></div>
-        <div><label for="p1">新密码</label><input id="p1" v-model="newPassword" type="password" required autocomplete="new-password" placeholder="12 至 256 字节"/></div>
-        <div><label for="p2">重复新密码</label><input id="p2" v-model="repeated" type="password" required autocomplete="new-password"/></div>
-        <small v-if="pwdError" class="red-text">{{ pwdError }}</small>
-        <div class="actions"><button class="btn primary" :disabled="!!pwdError||busy">更新密码</button></div>
-      </form>
+      <section class="panel stack">
+        <div class="row"><span class="tile sand"><LockKeyhole/></span><h2>管理员账号</h2></div>
+        <p>如需更改账号或密码，请修改主配置文件中的 <code>console</code> 设置并重启服务。重启后需重新登录。</p>
+      </section>
     </div>
-    <DialogBox v-if="confirmAction" :busy="busy" :title="confirmAction==='password'?'修改管理员密码':'确认清理数据'" @close="confirmAction=undefined;error=''">
+    <DialogBox v-if="confirmAction" :busy="busy" title="确认清理数据" @close="confirmAction=undefined;error=''">
       <div class="stack">
         <div class="notice warn"><Database/>
           <span v-if="confirmAction==='save'">新期限生效后将删除 {{ loss }}。清理后无法恢复。</span>
-          <span v-else-if="confirmAction==='clear'">将清除所有用户的{{ clearLabels[target] }}，包括今天的数据。此操作无法撤销。</span>
-          <span v-else>修改密码后，所有管理会话将立即失效。请使用新密码重新登录。</span>
+          <span v-else>将清除所有用户的{{ clearLabels[target] }}，包括今天的数据。此操作无法撤销。</span>
         </div>
         <div v-if="error" class="notice danger" role="alert">{{ error }}</div>
         <div class="actions">
           <button class="btn" :disabled="busy" @click="confirmAction=undefined;error=''">取消</button>
-          <button class="btn" :class="confirmAction==='password'?'primary':'danger'" :disabled="busy" @click="submit">
-            {{ confirmAction==='password'?'确认修改':confirmAction==='save'?'确认保存并清理':'确认清理' }}
+          <button class="btn danger" :disabled="busy" @click="submit">
+            {{ confirmAction==='save'?'确认保存并清理':'确认清理' }}
           </button>
         </div>
       </div>

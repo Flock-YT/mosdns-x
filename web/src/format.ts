@@ -64,7 +64,3 @@ export function rollingRange(seconds: number, timestamp = Date.now()) {
   const to = Math.floor(timestamp / 60000) * 60 + 60
   return { from: to - seconds, to }
 }
-export function validPassword(s: string) {
-  const len = new TextEncoder().encode(s).length
-  return !!s.trim() && len >= 12 && len <= 256
-}

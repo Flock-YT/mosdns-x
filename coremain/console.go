@@ -97,7 +97,9 @@ func (c consoleAccess) Malformed() {
 }
 
 func (m *Mosdns) openConsole(cfg *ConsoleConfig) error {
-	c, err := console.Open(cfg.DataDir, cfg.PublicURL)
+	c, err := console.Open(cfg.DataDir, cfg.PublicURL, console.Credentials{
+		Username: cfg.Username, Password: cfg.Password, PasswordHash: cfg.PasswordHash,
+	})
 	if err != nil {
 		return err
 	}
@@ -166,44 +168,31 @@ func (m *Mosdns) monitorCaches() {
 }
 
 func init() {
-	var file, dir string
+	AddSubCmd(&cobra.Command{
+		Use: "admin-password", Hidden: true, DisableFlagParsing: true, SilenceUsage: true,
+		RunE: func(*cobra.Command, []string) error {
+			return errors.New("admin-password was removed: run mosdns hash-password, set console.password_hash in the main config and restart")
+		},
+	})
+
 	var stdin bool
 	cmd := &cobra.Command{
-		Use: "admin-password", Short: "Set or reset the web administrator password offline.",
+		Use: "hash-password", Short: "Generate an Argon2id hash for console.password_hash.",
 		Args: cobra.NoArgs, SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if dir != "" {
-				if err := os.Chdir(dir); err != nil {
-					return err
-				}
-			}
-			cfg, _, err := loadConfig(file)
-			if err != nil {
-				return err
-			}
-			if cfg.Console == nil {
-				return errors.New("missing console section in main config")
-			}
-			if err := mergeInclude(cfg, 0, []string{file}); err != nil {
-				return err
-			}
-			if _, err := validateConsole(cfg); err != nil {
-				return err
-			}
 			password, err := readAdminPassword(stdin)
 			if err != nil {
 				return err
 			}
 			defer clear(password)
-			if err := console.SetPassword(cfg.Console.DataDir, password); err != nil {
+			hash, err := console.HashPassword(password)
+			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "Administrator password saved.")
-			return nil
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), hash)
+			return err
 		},
 	}
-	cmd.Flags().StringVarP(&file, "config", "c", "", "config file")
-	cmd.Flags().StringVarP(&dir, "dir", "d", "", "working dir")
 	cmd.Flags().BoolVar(&stdin, "password-stdin", false, "read one password from standard input instead of the terminal")
 	AddSubCmd(cmd)
 }

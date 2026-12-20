@@ -85,6 +85,9 @@ func convCfg(in, out string) error {
 	if err := expanded.MergeConfigMap(settings); err != nil {
 		return err
 	}
+	if expanded.IsSet("console.password") || expanded.IsSet("console.password_hash") {
+		expanded.SetConfigPermissions(0600)
+	}
 	return expanded.SafeWriteConfigAs(out)
 }
 

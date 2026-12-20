@@ -16,13 +16,14 @@
 
 ## 二进制常驻运行
 
-先按照 [README](../README.md#快速部署) 在前台验证。程序会按工作目录解析证书和私钥，`console.data_dir` 相对于主配置文件解析。新建专用的低权限用户，让它可以读取证书、私钥和配置，仅对数据目录授予写权限。首次设置管理密码也要使用这个身份。
+先按照 [README](../README.md#快速部署) 在前台验证。程序会按工作目录解析证书和私钥，`console.data_dir` 相对于主配置文件解析。新建专用的低权限用户，让它可以读取证书、私钥和配置，仅对数据目录授予写权限。配置文件包含管理员凭据，请限制读取权限。
 
 例如在使用 systemd 的 Linux 主机上，预先创建 `mosdns` 用户和组，将程序放入 `/usr/local/bin/mosdns`，配置和证书放入 `/etc/mosdns`，把 `console.data_dir` 改为 `/var/lib/mosdns`。以下管理命令按 root 身份执行。
 
 ```sh
 install -d -o mosdns -g mosdns -m 0700 /var/lib/mosdns
-sudo -u mosdns /usr/local/bin/mosdns admin-password -d /etc/mosdns -c config.yaml
+/usr/local/bin/mosdns hash-password
+# 将完整输出填入 /etc/mosdns/config.yaml 中的 console.password_hash
 ```
 
 将下面的内容保存为 `/etc/systemd/system/mosdns-x.service`。
@@ -76,28 +77,31 @@ printf 'MOSDNS_UID=%s\nMOSDNS_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 
 ### 2. 选择镜像来源
 
-**使用已发布的镜像**时，先在 [Releases](https://github.com/Flock-YT/mosdns-x/releases) 选择目标版本。将以下一行加入 `.env`，按需替换版本号，然后执行 `docker compose pull mosdns`。
+**使用已发布的镜像**时，选择包含 `hash-password` 的版本。v1.1.0 及更早版本请使用对应的旧版配置和文档。可在 [Releases](https://github.com/Flock-YT/mosdns-x/releases) 确认目标版本。将以下一行加入 `.env`，按需替换版本号，然后执行 `docker compose pull mosdns`。
 
 ```dotenv
-MOSDNS_IMAGE=flockyt/mosdns-x:v1.1.0
+MOSDNS_IMAGE=flockyt/mosdns-x:v1.1.1
 ```
 
-[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.1.0`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
+[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.1.1`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
 
 `latest` 跟随最高正式版。候选版必须指定完整版本号。为便于回滚，建议固定版本。仓库更新不会自动替换运行中的容器，升级请按[备份、升级与回滚](#备份升级与回滚)操作。
 
 **本地构建**时使用完整源码，移除 `.env` 中的远程镜像设置并执行 `unset MOSDNS_IMAGE`。若改动过前端，先在源码根目录运行 `go generate ./web`，再执行 `docker compose build`。
 
-### 3. 初始化并启动
+### 3. 配置账号并启动
+
+`console.username` 默认是 `root`，可以改成 `admin` 等自定义账号。按提示输入原始密码两次，复制输出的哈希到宿主机配置文件。如果使用明文，请改用 `console.password`，删除 `console.password_hash` 并跳过哈希生成步骤。
 
 ```sh
-docker compose run --rm --pull never mosdns admin-password -c config.yaml
+docker compose run --rm --pull never mosdns hash-password
+# 将完整输出填入 runtime/config.yaml 的 console.password_hash
 docker compose up -d --no-build --pull never
 docker compose ps
 docker compose logs --tail 40 mosdns
 ```
 
-`admin-password` 也可用于重置密码，操作前需停止服务。不要在每次启动时重置密码。
+更改账号或密码时，编辑宿主机的 `runtime/config.yaml` 后执行 `docker compose restart mosdns`。无需让容器写入配置文件。
 
 如果只使用 Docker CLI，可在相同目录直接构建并运行。以下命令与 Compose 方案二选一，需使用非 root 用户准备好上述运行目录。
 
@@ -109,7 +113,8 @@ run_dns() {
     -v "$PWD/runtime:/config:ro" -v "$PWD/runtime/console-data:/config/console-data:rw" \
     mosdns-x:local "$@"
 }
-run_dns admin-password -c config.yaml
+run_dns hash-password
+# 将完整输出填入 runtime/config.yaml 的 console.password_hash
 run_dns start -c config.yaml
 ```
 
@@ -129,7 +134,7 @@ ssh -N -L 127.0.0.1:19090:127.0.0.1:9090 user@server
 
 ## 备份、升级与回滚
 
-从按设备管理的旧版升级时，控制台存储格式已变更。请在备份后按[控制台升级说明](console.md#配置与升级)使用新的空数据目录，重新初始化并分发用户链接。
+从数据库保存管理员密码的版本升级时，请在备份后按[控制台升级说明](console.md#配置与升级)配置账号与密码，使用新的空数据目录，重新添加用户并分发链接。新版不会迁移旧库。Compose 部署可在停机后将原 `runtime/console-data` 移至受保护的备份位置，再创建同名空目录并确认容器用户可写。
 
 1. 记录当前版本与镜像标签，阅读目标版本的[升级说明](../CHANGELOG.md)。停止服务，备份原程序、配置、证书和完整数据目录，限制备份访问权限。
 2. 二进制部署只替换程序。Compose 部署修改 `.env` 的完整镜像标签并执行 `docker compose pull mosdns`，或更新源码后重新构建本地镜像。运行 `docker compose up -d --no-build --pull never`。

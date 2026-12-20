@@ -6,7 +6,6 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -20,19 +19,16 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/pmkol/mosdns-x/pkg/dnsstats"
 	bolt "go.etcd.io/bbolt"
-	"golang.org/x/crypto/argon2"
 )
 
 var (
 	controlBucket = []byte("control")
 	auditBucket   = []byte("audit")
-	stateKey      = []byte("v2")
-	errCorrupt    = errors.New("console.db is damaged or incompatible")
-	errPassword   = errors.New("管理员密码须为 12 到 256 字节，不能仅包含空白字符")
+	stateKey      = []byte("v3")
+	errCorrupt    = errors.New("console.db is damaged or incompatible, check console.data_dir or select a new empty directory")
 )
 
 type user struct {
@@ -50,7 +46,6 @@ type credential struct {
 }
 
 type config struct {
-	Password []byte
 	Settings dnsstats.Settings
 	Users    map[string]credential
 }
@@ -69,6 +64,7 @@ type snapshot struct {
 }
 
 type Console struct {
+	admin            administrator
 	db               *bolt.DB
 	stats            *dnsstats.Store
 	publicURL        string
@@ -86,45 +82,26 @@ func randomToken() string {
 	return base64.RawURLEncoding.EncodeToString(b[:])
 }
 
-func validPassword(password []byte) bool {
-	return len(password) >= 12 && len(password) <= 256 && utf8.Valid(password) &&
-		!bytes.ContainsAny(password, "\r\n") && len(bytes.TrimSpace(password)) != 0
-}
-
-// The v2 record stores a random 16-byte salt followed by the Argon2id result.
-// Change the record version before changing the cost parameters.
-func passwordHash(password, salt []byte) []byte {
-	return argon2.IDKey(password, salt, 2, 32*1024, 1, 32)
-}
-
-func newPassword(password []byte) []byte {
-	var salt [16]byte
-	rand.Read(salt[:])
-	return append(salt[:], passwordHash(password, salt[:])...)
-}
-
-func (c *Console) matches(password string) bool {
-	stored := c.current.Load().Password
-	return validPassword([]byte(password)) && subtle.ConstantTimeCompare(
-		stored[16:], passwordHash([]byte(password), stored[:16])) == 1
-}
-
-func openDB(dir string, init bool) (*bolt.DB, bool, error) {
-	if init {
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			return nil, false, err
-		}
+func openDB(dir string) (*bolt.DB, bool, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, false, err
 	}
 	path := filepath.Join(dir, "console.db")
 	info, err := os.Lstat(path)
-	create := init && errors.Is(err, os.ErrNotExist)
-	if !create {
+	create := errors.Is(err, os.ErrNotExist)
+	if create {
+		// A missing database alongside existing data may mean a broken mount.
+		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return nil, false, fmt.Errorf("initialize the administrator password before starting the console: %w", err)
+			return nil, false, err
 		}
-		if !info.Mode().IsRegular() || info.Size() == 0 {
-			return nil, false, errCorrupt
+		if len(entries) != 0 {
+			return nil, false, errors.New("console.db missing in non-empty console.data_dir, check the data directory or restore a backup")
 		}
+	} else if err != nil {
+		return nil, false, err
+	} else if !info.Mode().IsRegular() || info.Size() == 0 {
+		return nil, false, errCorrupt
 	}
 	opts := &bolt.Options{
 		Timeout: time.Second,
@@ -137,36 +114,9 @@ func openDB(dir string, init bool) (*bolt.DB, bool, error) {
 	}
 	db, err := bolt.Open(path, 0600, opts)
 	if errors.Is(err, bolt.ErrTimeout) {
-		return nil, false, fmt.Errorf("stop the running console before changing its database offline: %w", err)
+		return nil, false, fmt.Errorf("console.db is already in use: %w", err)
 	}
 	return db, create, err
-}
-
-// SetPassword initializes a new database or resets an existing administrator
-// offline. Opening an existing store must never reinitialize a broken allowlist.
-func SetPassword(dir string, password []byte) (err error) {
-	if !validPassword(password) {
-		return errPassword
-	}
-	db, create, err := openDB(dir, true)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, db.Close()) }()
-	var cfg config
-	action := "重置管理员密码"
-	if create {
-		action = "初始化管理员"
-		cfg.Settings = dnsstats.Settings{LogDays: 7, StatsDays: 30, LogEnabled: true}
-		cfg.Users = make(map[string]credential)
-	} else {
-		cfg, err = readConfig(db)
-		if err != nil {
-			return err
-		}
-	}
-	cfg.Password = newPassword(password)
-	return saveConfig(db, cfg, action, "本机命令行")
 }
 
 func readConfig(db *bolt.DB) (cfg config, err error) {
@@ -184,7 +134,7 @@ func readConfig(db *bolt.DB) (cfg config, err error) {
 		if !bytes.Equal(sum[:], record[:sha256.Size]) || json.Unmarshal(data, &cfg) != nil {
 			return errCorrupt
 		}
-		if len(cfg.Password) != 48 || cfg.Users == nil || !validSettings(cfg.Settings) {
+		if cfg.Users == nil || !validSettings(cfg.Settings) {
 			return errCorrupt
 		}
 		return nil
@@ -192,7 +142,7 @@ func readConfig(db *bolt.DB) (cfg config, err error) {
 	return cfg, err
 }
 
-// The checksum covers the entire v2 control record, including enabled flags.
+// The checksum covers the entire v3 control record, including enabled flags.
 // bbolt protects transaction metadata, but doesn't checksum leaf values.
 func saveConfig(db *bolt.DB, cfg config, action, detail string) error {
 	data, err := json.Marshal(cfg)
@@ -313,12 +263,23 @@ func (c *Console) commit(cfg config, action, detail string) error {
 	return nil
 }
 
-func Open(dir, publicURL string) (*Console, error) {
-	db, _, err := openDB(dir, false)
+func Open(dir, publicURL string, credentials Credentials) (*Console, error) {
+	admin, err := credentials.administrator()
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := readConfig(db)
+	db, created, err := openDB(dir)
+	if err != nil {
+		return nil, err
+	}
+	var cfg config
+	if created {
+		cfg.Settings = dnsstats.Settings{LogDays: 7, StatsDays: 30, LogEnabled: true}
+		cfg.Users = make(map[string]credential)
+		err = saveConfig(db, cfg, "初始化控制台", "创建空白名单")
+	} else {
+		cfg, err = readConfig(db)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -339,7 +300,7 @@ func Open(dir, publicURL string) (*Console, error) {
 		db.Close()
 		return nil, err
 	}
-	c := &Console{db: db, stats: stats, tokenCipher: tokenCipher, publicURL: strings.TrimSuffix(publicURL, "/")}
+	c := &Console{admin: admin, db: db, stats: stats, tokenCipher: tokenCipher, publicURL: strings.TrimSuffix(publicURL, "/")}
 	c.current.Store(s)
 	c.routes()
 	return c, nil

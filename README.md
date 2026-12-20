@@ -52,36 +52,42 @@ cd mosdns-x
 
 **仅试用普通 DNS** 时直接执行 `./mosdns start -c config.yaml`。包内默认配置只监听本机 `127.0.0.1:5533`，可在另一个终端运行 `dig @127.0.0.1 -p 5533 example.org` 验证。
 
-**使用 Web 控制台** 时先准备域名、可信证书与私钥。复制示例，修改 `console.public_url`、证书路径、监听端口与上游。默认示例需要 `8443/TCP` 和 `8443/UDP`。
+**使用 Web 控制台** 时请使用支持 `hash-password` 的构建。v1.1.0 及更早版本请参照对应版本的文档。新版不兼容旧控制台数据库，升级前请先[备份并准备空数据目录](docs/console.md#配置与升级)。
+
+先准备域名、可信证书与私钥。复制示例，修改 `console.public_url`、证书路径、监听端口与上游。默认示例需要 `8443/TCP` 和 `8443/UDP`。
 
 ```sh
+umask 077
 cp docs/console.yaml private.yaml
-# 编辑 private.yaml，确认 fullchain.pem 和 privkey.pem 可读
-./mosdns admin-password -c private.yaml
+./mosdns hash-password
+# 将输出的完整哈希填入 private.yaml 的 console.password_hash，确认域名和证书路径
 ./mosdns start -c private.yaml
 ```
 
-打开 [本机控制台](http://127.0.0.1:9090/)，登录后选择「添加用户」。输入用户名，可自定义 Token，留空则随机生成。保存后即可复制链接，填入该用户各台设备的加密 DNS 设置。设备需支持自定义 DoH 路径。在「用户管理」中可随时查看、复制链接或更换 Token。更换后原链接立即失效。
+`console.username` 默认为 `root`。改成 `admin` 后仅接受 `admin`。密码可选用 `console.password_hash` 或明文 `console.password`，必须且只能设置一个。更改配置后重启生效。
+
+打开 [本机控制台](http://127.0.0.1:9090/)，输入账号和原始密码，登录后选择「添加用户」。输入用户名，可自定义 Token，留空则随机生成。保存后即可复制链接，填入该用户各台设备的加密 DNS 设置。设备需支持自定义 DoH 路径。在「用户管理」中可随时查看、复制链接或更换 Token。更换后原链接立即失效。
 
 ### Docker 镜像
 
 [Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 [GHCR](https://github.com/Flock-YT/mosdns-x/pkgs/container/mosdns-x) 提供相同的 Linux amd64、arm64 镜像。可直接下载正式版并检查版本。
 
 ```sh
-docker pull flockyt/mosdns-x:v1.1.0
-docker run --rm flockyt/mosdns-x:v1.1.0 version
+docker pull flockyt/mosdns-x:v1.1.1
+docker run --rm flockyt/mosdns-x:v1.1.1 version
 ```
 
-也可使用 `ghcr.io/flock-yt/mosdns-x:v1.1.0`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
+也可使用 `ghcr.io/flock-yt/mosdns-x:v1.1.1`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
 
 ### Linux Docker Compose
 
-在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例在当前终端指定镜像。长期部署可把同一设置写入 `.env`。
+在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.1.1 镜像。
 
 ```sh
-export MOSDNS_IMAGE=flockyt/mosdns-x:v1.1.0
+export MOSDNS_IMAGE=flockyt/mosdns-x:v1.1.1
 docker compose pull mosdns
-docker compose run --rm --pull never mosdns admin-password -c config.yaml
+docker compose run --rm --pull never mosdns hash-password
+# 将完整输出填入 runtime/config.yaml 的 console.password_hash
 docker compose up -d --no-build --pull never
 ```
 

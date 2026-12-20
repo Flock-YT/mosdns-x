@@ -150,6 +150,16 @@ func loadConfig(filePath string) (*Config, string, error) {
 		return nil, "", fmt.Errorf("failed to read config: %w", err)
 	}
 
+	// Reject non-string credentials before weak decoding can alter a password
+	// (e.g. YAML numbers) or include a secret in a type conversion error.
+	keys := v.AllKeys()
+	for _, key := range []string{"console.username", "console.password", "console.password_hash"} {
+		if v.InConfig(key) || slices.Contains(keys, key) {
+			if value, ok := v.Get(key).(string); !ok || value == "" {
+				return nil, "", fmt.Errorf("%s must be a non-empty string", key)
+			}
+		}
+	}
 	settings, err := config_expand.ExpandConfig(v.AllSettings())
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to expand config parameters: %w", err)
@@ -170,7 +180,7 @@ func loadConfig(filePath string) (*Config, string, error) {
 	}
 	// AllSettings drops nulls and empty maps. InConfig sees empty maps but
 	// only AllKeys distinguishes an explicit null from an omitted section.
-	if cfg.Console == nil && (v.InConfig("console") || slices.Contains(v.AllKeys(), "console")) {
+	if cfg.Console == nil && (v.InConfig("console") || slices.Contains(keys, "console")) {
 		return nil, "", fmt.Errorf("console requires public_url")
 	}
 	if c := cfg.Console; c != nil && !filepath.IsAbs(c.DataDir) {

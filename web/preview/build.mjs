@@ -25,16 +25,13 @@ const offline = {
         return "export * from '../preview/mock.mjs'"
       case 'src/components/Brand.vue':
         return substitute(source, '/mark.svg', logo)
-      case 'src/pages/Settings.vue':
-        return substitute(source, /<form [^>]*@submit\.prevent="ask\('password'\)"[^>]*>([\s\S]*?)<\/form>/,
-          (_, fields) => '<fieldset class="panel stack" disabled>' +
-            fields.replace(/<input [^>]*type="hidden"[^>]*>/g, '')
-              .replace(/<input id="(p\d+)" [^>]*>/g, '<input id="$1" disabled/>') +
-            '</fieldset>')
-      case 'src/Login.vue':
-        return substitute(source, 'id="login-password"', 'id="login-password" readonly')
+      case 'src/Login.vue': {
+        const demo = substitute(source, 'id="login-username"', 'id="login-username" readonly')
+          .replace("const username = ref('')", "const username = ref('root')")
+        return substitute(demo, 'id="login-password"', 'id="login-password" readonly')
           .replace("const password = ref('')", "const password = ref('demo')")
           .replace('登录控制台', '进入离线预览')
+      }
       case 'src/components/UserLinkDialog.vue': {
         const demo = substitute(source, 'await navigator.clipboard.writeText(issued.value.url)', '/* Simulation only. */')
           .replace('已复制', '已模拟复制').replace("'复制链接'", "'模拟复制'")
@@ -77,7 +74,6 @@ body {--preview-height:30px}
 .preview {position:sticky;top:0;z-index:6;text-align:center;line-height:var(--preview-height);color:var(--teal);background:var(--aqua);font-size:12px;font-weight:550}
 #app .login-screen, #app .boot {min-height:calc(100dvh - var(--preview-height))}
 @media (min-width:921px) {#app aside {top:var(--preview-height);height:calc(100dvh - var(--preview-height))}}
-fieldset.panel {margin:0}
 </style>
 </head>
 <body>

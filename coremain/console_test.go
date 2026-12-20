@@ -25,7 +25,6 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/require"
 
-	"github.com/pmkol/mosdns-x/pkg/console"
 	"github.com/pmkol/mosdns-x/pkg/dnsstats"
 	"github.com/pmkol/mosdns-x/pkg/executable_seq"
 	"github.com/pmkol/mosdns-x/pkg/query_context"
@@ -142,10 +141,9 @@ func TestConsoleDoH(t *testing.T) {
 	RegNewPluginFunc(testType, func(bp *BP, _ any) (Plugin, error) { return &integrationResolver{bp, &count}, nil }, nil)
 	defer DelPluginType(testType)
 	const pass = "integration-local-password"
-	require.NoError(t, console.SetPassword(dir, []byte(pass)))
 	admin, addr := freeListener(t), freeListener(t)
 	cfg := &Config{
-		Console: &ConsoleConfig{Listen: admin, PublicURL: "https://" + addr + "/private", DataDir: dir},
+		Console: &ConsoleConfig{Listen: admin, PublicURL: "https://" + addr + "/private", DataDir: filepath.Join(dir, "console-data"), Username: "admin", Password: pass},
 		Plugins: []PluginConfig{{Tag: "test", Type: testType}},
 		Servers: []ServerConfig{{Exec: "test", Listeners: []*ServerListenerConfig{
 			{Protocol: "doh", Addr: addr, Cert: cf, Key: kf}, {Protocol: "doh3", Addr: addr, Cert: cf, Key: kf},
@@ -196,7 +194,7 @@ func TestConsoleDoH(t *testing.T) {
 		}
 	}
 	var session struct{ CSRF string }
-	api("POST", "login", `{"password":"`+pass+`"}`, &session)
+	api("POST", "login", `{"username":"admin","password":"`+pass+`"}`, &session)
 	csrf = session.CSRF
 	type issued struct {
 		User struct{ ID string }
@@ -313,5 +311,27 @@ func TestConsoleDoH(t *testing.T) {
 	require.NoError(t, err)
 	for _, link := range []string{old, bob.URL, alice.URL} {
 		require.NotContains(t, string(rawLogs), strings.TrimPrefix(link, base+"/"))
+	}
+}
+
+func TestConsoleCredentialsConfig(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "main.yaml")
+	load := func(fields string) (*Config, error) {
+		body := "console:\n  public_url: https://dns.example.com\n  " + fields + "\n"
+		require.NoError(t, os.WriteFile(file, []byte(body), 0600))
+		cfg, _, err := loadConfig(file)
+		return cfg, err
+	}
+	cfg, err := load("username: admin\n  password: '001299001234'")
+	require.NoError(t, err)
+	require.Equal(t, "admin", cfg.Console.Username)
+	require.Equal(t, "001299001234", cfg.Console.Password)
+	cfg, err = load("password_hash: '$argon2id$v=19$example'")
+	require.NoError(t, err)
+	require.Equal(t, "$argon2id$v=19$example", cfg.Console.PasswordHash)
+	for _, fields := range []string{"username: null", "username: ''", "password: ''", "password: 123456789012", "password_hash: [sensitive-value]", "password: {key: sensitive-value}"} {
+		_, err := load(fields)
+		require.ErrorContains(t, err, "console.")
+		require.NotContains(t, err.Error(), "sensitive-value")
 	}
 }

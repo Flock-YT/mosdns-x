@@ -3,6 +3,10 @@ log:
   level: info
 
 console:
+  username: root  # 可省略。改名后只接受新账号。
+  # 运行 mosdns hash-password，把完整输出填入下面的引号中。
+  # 使用明文时，将 password_hash 改为 password，填写 12 至 256 字节的密码。
+  password_hash: ''
   listen: 127.0.0.1:9090
   public_url: https://dns.example.com:8443/dns-query
   data_dir: ./console-data

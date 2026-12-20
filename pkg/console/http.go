@@ -74,7 +74,6 @@ func (c *Console) routes() {
 	add("GET", "session", c.getSession)
 	add("POST", "login", c.login)
 	add("POST", "logout", c.logout)
-	add("POST", "password", c.password)
 	add("GET", "users", c.listUsers)
 	add("POST", "users", c.editUser)
 	add("PATCH", "users/{id}", c.editUser)
@@ -156,7 +155,7 @@ func (c *Console) dispatch(r *request, handler endpoint) (any, error) {
 		}
 		r.body = body
 		// Read bounded request bodies before serializing admin operations.
-		// A queued mutation is re-authorized after a password change or logout.
+		// A queued mutation is re-authorized after logout.
 		c.write.Lock()
 		defer c.write.Unlock()
 	}
@@ -197,7 +196,7 @@ func (c *Console) getSession(r *request) (any, error) {
 
 // One global budget for the single administrator. Forwarding headers cannot
 // multiply the allowed number of attempts or the memory used to verify hashes.
-func (c *Console) checkPassword(r *request, value string, login bool) error {
+func (c *Console) checkLogin(r *request, username, password string) error {
 	s := &c.sessions
 	if time.Since(s.window) >= time.Minute {
 		s.window = time.Now()
@@ -207,27 +206,24 @@ func (c *Console) checkPassword(r *request, value string, login bool) error {
 		r.w.Header().Set("Retry-After", "60")
 		return &apiError{429, "尝试次数过多，请一分钟后重试"}
 	}
-	if c.matches(value) {
+	if c.admin.matches(username, password) {
 		s.attempts = 0
 		return nil
 	}
 	s.attempts++
-	if login {
-		c.audit("登录失败", "管理员密码错误")
-		return &apiError{401, "管理员密码不正确"}
-	}
-	c.audit("更改密码失败", "当前密码错误")
-	return invalid("当前密码不正确")
+	c.audit("登录失败", "管理员账号或密码错误")
+	return &apiError{401, "账号或密码不正确"}
 }
 
 func (c *Console) login(r *request) (any, error) {
 	var body struct {
+		Username string `json:"username"`
 		Password string `json:"password"`
 	}
 	if err := r.decode(&body); err != nil {
 		return nil, err
 	}
-	if err := c.checkPassword(r, body.Password, true); err != nil {
+	if err := c.checkLogin(r, body.Username, body.Password); err != nil {
 		return nil, err
 	}
 	c.audit("管理员登录", "管理控制台")
@@ -263,31 +259,5 @@ func (c *Console) logout(r *request) (any, error) {
 	c.sessions.mu.Unlock()
 	r.setCookie("")
 	c.audit("退出登录", "当前会话已注销")
-	return nil, nil
-}
-
-func (c *Console) password(r *request) (any, error) {
-	var body struct {
-		Current string `json:"currentPassword"`
-		New     string `json:"newPassword"`
-	}
-	if err := r.decode(&body); err != nil {
-		return nil, err
-	}
-	if !validPassword([]byte(body.New)) {
-		return nil, invalid(errPassword.Error())
-	}
-	if err := c.checkPassword(r, body.Current, false); err != nil {
-		return nil, err
-	}
-	cfg := c.current.Load().clone()
-	cfg.Password = newPassword([]byte(body.New))
-	if err := c.commit(cfg, "更改管理员密码", "已注销所有会话"); err != nil {
-		return nil, err
-	}
-	c.sessions.mu.Lock()
-	clear(c.sessions.active)
-	c.sessions.mu.Unlock()
-	r.setCookie("")
 	return nil, nil
 }
