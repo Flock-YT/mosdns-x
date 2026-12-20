@@ -3,54 +3,30 @@ name: Release mosdns-x
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Sync an existing GHCR release to Docker Hub (e.g. v1.0.0-rc.1)'
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  # Serialize promotions across versions without discarding pending tags.
+  group: mosdns-x-releases
+  queue: max
 
 jobs:
   verify:
+    if: github.event_name == 'push'
     uses: ./.github/workflows/test.yml
     with:
       version: ${{ github.ref_name }}
 
-  image:
-    needs: verify
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      name: ${{ steps.publish.outputs.image }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Publish versioned Linux image
-        id: publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ github.ref_name }}
-        run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"
-          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists" >&2
-            exit 1
-          fi
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker buildx build --platform linux/amd64,linux/arm64 \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --build-arg "VERSION=$VERSION" -t "$image" --push .
-          echo "image=$image" >> "$GITHUB_OUTPUT"
-
   publish:
-    needs: image
+    needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -63,14 +39,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ github.ref_name }}
-          IMAGE: ${{ needs.image.outputs.name }}
+          HUB_USER: ${{ vars.DOCKERHUB_USERNAME }}
         run: |
           sha256sum -c SHA256SUMS
           archives=(mosdns-*.zip)
           test "${#archives[@]}" -eq 13
           test "$(wc -l < SHA256SUMS)" -eq "${#archives[@]}"
           test -s RELEASE_NOTES.md
-          printf '\n### Docker\n\n`docker pull %s`\n' "$IMAGE" >> RELEASE_NOTES.md
+          : "${HUB_USER:?Set DOCKERHUB_USERNAME before releasing}"
+          printf '\n### Docker\n\n镜像将在 Release 发布后同步。\n\n' >> RELEASE_NOTES.md
+          printf '```sh\ndocker pull %s/mosdns-x:%s\ndocker pull ghcr.io/%s:%s\n```\n' \
+            "$HUB_USER" "$VERSION" "${GITHUB_REPOSITORY,,}" "$VERSION" >> RELEASE_NOTES.md
           flags=()
           if [[ "$VERSION" == *-rc.* ]]; then
             flags+=(--prerelease --latest=false)
@@ -78,3 +57,42 @@ jobs:
           gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "mosdns-x $VERSION" --notes-file RELEASE_NOTES.md \
             "${flags[@]}" "${archives[@]}" SHA256SUMS
+
+  image:
+    needs: publish
+    if: >-
+      !cancelled() && (needs.publish.result == 'success' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      HUB_USER: ${{ vars.DOCKERHUB_USERNAME }}
+      VERSION: ${{ inputs.version || github.ref_name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: github.event_name == 'push'
+      - name: Install crane for digest-preserving copies
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o crane.tgz https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz
+          echo '0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0  crane.tgz' | sha256sum -c -
+          mkdir -p bin
+          tar -xzf crane.tgz -C bin crane
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Authenticate registries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          printf '%s' "${HUB_TOKEN:?Set DOCKERHUB_TOKEN}" | docker login -u "$HUB_USER" --password-stdin
+      - name: Publish and verify Linux images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 release_images.py
