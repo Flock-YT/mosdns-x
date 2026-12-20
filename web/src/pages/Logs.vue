@@ -2,7 +2,7 @@
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { ChevronLeft, ChevronRight, CircleAlert, Search, FilterX, LoaderCircle } from '@lucide/vue'
 import { api, errorText, type LogPage, type LogItem } from '../api'
-import { clients, selectedClient, selectedDomain, clearFilters, clientMap, clientName, go, queryString, refreshVersion, interval, failureLogs, page } from '../state'
+import { users, selectedUser, selectedDomain, clearFilters, userMap, userName, go, queryString, refreshVersion, interval, failureLogs, page } from '../state'
 import { ms, stamp } from '../format'
 import Empty from '../components/Empty.vue'
 import StorageNotice from '../components/StorageNotice.vue'
@@ -16,7 +16,7 @@ const cursor = ref('')
 const pages = ref([''])
 const error = ref('')
 const loading = ref(false)
-const filterKey = computed(()=>[interval.value.from, interval.value.to, selectedClient.value,selectedDomain.value,refreshVersion.value])
+const filterKey = computed(()=>[interval.value.from, interval.value.to, selectedUser.value,selectedDomain.value,refreshVersion.value])
 let pending:AbortController | undefined
 let filters={domain:'',type:'',rcode:code.value}
 async function load(page=1){
@@ -57,7 +57,7 @@ watch(failureLogs, failed => {
   search()
 })
 function inspect(entry:LogItem){
-  selectedClient.value=entry.clientId
+  selectedUser.value=entry.userId
   selectedDomain.value=entry.domain
   go('analysis')
 }
@@ -68,10 +68,10 @@ onBeforeUnmount(()=>pending?.abort())
   <StorageNotice :storage="storage" />
   <section class="panel">
     <form class="cluster panel-title" @submit.prevent="search">
-      <select v-model="selectedClient" aria-label="客户端">
-        <option value="">全部客户端</option>
-        <option v-if="selectedClient&&!clientMap.has(selectedClient)" :value="selectedClient">{{ clientName(selectedClient) }}</option>
-        <option v-for="c of clients" :key="c.id" :value="c.id">{{ c.name }}</option>
+      <select v-model="selectedUser" aria-label="用户">
+        <option value="">全部用户</option>
+        <option v-if="selectedUser&&!userMap.has(selectedUser)" :value="selectedUser">{{ userName(selectedUser) }}</option>
+        <option v-for="c of users" :key="c.id" :value="c.id">{{ c.name }}</option>
       </select>
       <input v-if="!selectedDomain" v-model="domain" aria-label="域名" type="search" placeholder="域名关键词" class="domain" maxlength="255"/>
       <input v-model="type" type="search" aria-label="查询类型" placeholder="类型，如 A" list="qtypes" maxlength="16" />
@@ -84,9 +84,9 @@ onBeforeUnmount(()=>pending?.abort())
     <div v-else-if="loading" class="notice" role="status"><LoaderCircle class="spin"/>正在读取明细…</div>
     <Empty v-else-if="!details.length" title="没有匹配的查询明细" />
     <template v-else>
-      <div class="log headings"><span>时间 ↓</span><span>客户端</span><span>域名</span><span>类型</span><span>协议</span><span>响应码</span><span>耗时</span></div>
+      <div class="log headings"><span>时间 ↓</span><span>用户</span><span>域名</span><span>类型</span><span>协议</span><span>响应码</span><span>耗时</span></div>
       <div class="log" v-for="(row,i) in details" :key="i">
-        <small>{{ stamp(row.time) }}</small><b class="wrap">{{ clientName(row.clientId) }}</b>
+        <small>{{ stamp(row.time) }}</small><b class="wrap">{{ userName(row.userId) }}</b>
         <button class="link wrap" title="分析域名" @click="inspect(row)">{{ row.domain }}</button>
         <span>{{ row.type }}</span><span>{{ row.protocol }}</span>
         <span class="badge" :class="{warn:row.rcode!=='NOERROR'}">{{ row.rcode }}</span>

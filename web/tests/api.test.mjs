@@ -20,7 +20,7 @@ test('booting without a session presents login, not a connection failure', async
   assert.equal(bootError.value, '')
 })
 
-test('login and client update use same-origin JSON, CSRF is present only on authenticated writes', async () => {
+test('login and user update use same-origin JSON, CSRF is present only on authenticated writes', async () => {
   const record = []
   const data = {csrf:'local-demo', publicURL:'https://dns.example.com/dns-query'}
   globalThis.fetch = async (path, options) => {
@@ -28,12 +28,12 @@ test('login and client update use same-origin JSON, CSRF is present only on auth
     return Response.json(path.endsWith('/login') ? data : {})
   }
   session.value = await api('login','POST',{password:'example-only'})
-  await api('clients')
-  await api('clients/device','PATCH',{enabled:false})
-  await api('clients/device','DELETE')
+  await api('users')
+  await api('users/alice','PATCH',{enabled:false})
+  await api('users/alice','DELETE')
   assert.deepEqual(record.map(r=>[r.path, r.method, r.headers.get('X-CSRF-Token')]), [
-    ['/api/v1/login','POST',null], ['/api/v1/clients','GET',null],
-    ['/api/v1/clients/device','PATCH',data.csrf], ['/api/v1/clients/device','DELETE',data.csrf],
+    ['/api/v1/login','POST',null], ['/api/v1/users','GET',null],
+    ['/api/v1/users/alice','PATCH',data.csrf], ['/api/v1/users/alice','DELETE',data.csrf],
   ])
   assert.ok(record.every(r => r.credentials==='same-origin' && r.cache==='no-store' && r.redirect==='error'))
   assert.equal(record[2].headers.get('Content-Type'),'application/json')
@@ -43,12 +43,12 @@ test('login and client update use same-origin JSON, CSRF is present only on auth
 test('a late error from a prior request cannot end a newer session', async () => {
   globalThis.fetch = async () => Response.json({error:'请重新登录'},{status:401})
   session.value = {csrf:'old',publicURL:''}
-  const previous = api('clients')
+  const previous = api('users')
   const current = {csrf:'replacement',publicURL:''}
   session.value = current
   await assert.rejects(previous,/请重新登录/)
   assert.equal(session.value,current)
-  await assert.rejects(api('clients'),/请重新登录/)
+  await assert.rejects(api('users'),/请重新登录/)
   assert.equal(session.value,null)
 })
 

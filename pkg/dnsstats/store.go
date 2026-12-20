@@ -14,10 +14,10 @@ import (
 )
 
 type Event struct {
-	Time                                    time.Time
-	ClientID, Domain, Type, Protocol, RCode string
-	Latency                                 time.Duration
-	Rejected, Malformed                     bool
+	Time                                  time.Time
+	UserID, Domain, Type, Protocol, RCode string
+	Latency                               time.Duration
+	Rejected, Malformed                   bool
 }
 
 // Cache contains the increments from one cache instance over a sample period.
@@ -125,7 +125,7 @@ func (s *Store) Record(e Event) {
 		e = Event{Time: e.Time, Rejected: true}
 	case e.Malformed:
 		e = Event{Time: e.Time, Malformed: true}
-	case e.ClientID != "":
+	case e.UserID != "":
 		// Count before enqueue so storage pressure cannot suppress live QPS.
 		s.live.add(e.Time.Unix(), now.Unix())
 	}
@@ -404,11 +404,11 @@ func canonical(domain string) string {
 }
 
 type filter struct {
-	client, domain string
-	exact          bool
+	user, domain string
+	exact        bool
 }
 
-func newFilter(client, domain string) filter {
+func newFilter(user, domain string) filter {
 	domain, exact := strings.CutPrefix(domain, "=")
-	return filter{client, canonical(domain), exact}
+	return filter{user, canonical(domain), exact}
 }

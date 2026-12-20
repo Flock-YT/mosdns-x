@@ -21,7 +21,7 @@ func BenchmarkSummaryHighCardinality(b *testing.B) {
 	}
 	defer s.Close()
 	for i := range 100_000 {
-		e := event(now.Add(-time.Duration(i%60)*time.Minute), "example-phone", fmt.Sprintf("%08d.cdn.example.org", i))
+		e := event(now.Add(-time.Duration(i%60)*time.Minute), "example-user", fmt.Sprintf("%08d.cdn.example.org", i))
 		if i%11 == 0 {
 			e.RCode = "SERVFAIL"
 		}
@@ -64,7 +64,7 @@ func TestDomainRankingAcrossSegments(t *testing.T) {
 			}
 			s.Record(e)
 		}
-		e := event(now.Add(-time.Duration(batch)*time.Hour), "phone", "fail.example.org")
+		e := event(now.Add(-time.Duration(batch)*time.Hour), "alice", "fail.example.org")
 		e.RCode = "SERVFAIL"
 		s.Record(e)
 		s.Record(e)

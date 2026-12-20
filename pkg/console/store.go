@@ -29,12 +29,12 @@ import (
 var (
 	controlBucket = []byte("control")
 	auditBucket   = []byte("audit")
-	stateKey      = []byte("v1")
+	stateKey      = []byte("v2")
 	errCorrupt    = errors.New("console.db is damaged or incompatible")
 	errPassword   = errors.New("管理员密码须为 12 到 256 字节，不能仅包含空白字符")
 )
 
-type client struct {
+type user struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Enabled   bool   `json:"enabled"`
@@ -43,14 +43,14 @@ type client struct {
 }
 
 type credential struct {
-	Client client
+	User   user
 	Digest [sha256.Size]byte
 }
 
 type config struct {
 	Password []byte
 	Settings dnsstats.Settings
-	Clients  map[string]credential
+	Users    map[string]credential
 }
 
 type binding struct {
@@ -88,7 +88,7 @@ func validPassword(password []byte) bool {
 		!bytes.ContainsAny(password, "\r\n") && len(bytes.TrimSpace(password)) != 0
 }
 
-// The v1 record stores a random 16-byte salt followed by the Argon2id result.
+// The v2 record stores a random 16-byte salt followed by the Argon2id result.
 // Change the record version before changing the cost parameters.
 func passwordHash(password, salt []byte) []byte {
 	return argon2.IDKey(password, salt, 2, 32*1024, 1, 32)
@@ -155,7 +155,7 @@ func SetPassword(dir string, password []byte) (err error) {
 	if create {
 		action = "初始化管理员"
 		cfg.Settings = dnsstats.Settings{LogDays: 7, StatsDays: 30, LogEnabled: true}
-		cfg.Clients = make(map[string]credential)
+		cfg.Users = make(map[string]credential)
 	} else {
 		cfg, err = readConfig(db)
 		if err != nil {
@@ -181,7 +181,7 @@ func readConfig(db *bolt.DB) (cfg config, err error) {
 		if !bytes.Equal(sum[:], record[:sha256.Size]) || json.Unmarshal(data, &cfg) != nil {
 			return errCorrupt
 		}
-		if len(cfg.Password) != 48 || cfg.Clients == nil || !validSettings(cfg.Settings) {
+		if len(cfg.Password) != 48 || cfg.Users == nil || !validSettings(cfg.Settings) {
 			return errCorrupt
 		}
 		return nil
@@ -189,7 +189,7 @@ func readConfig(db *bolt.DB) (cfg config, err error) {
 	return cfg, err
 }
 
-// The checksum covers the entire v1 control record, including enabled flags.
+// The checksum covers the entire v2 control record, including enabled flags.
 // bbolt protects transaction metadata, but doesn't checksum leaf values.
 func saveConfig(db *bolt.DB, cfg config, action, detail string) error {
 	data, err := json.Marshal(cfg)
@@ -250,9 +250,9 @@ func (c *Console) audit(action, detail string) {
 }
 
 func newSnapshot(cfg config, prev *snapshot) (*snapshot, error) {
-	s := &snapshot{config: cfg, byDigest: make(map[[sha256.Size]byte]binding, len(cfg.Clients))}
-	for id, record := range cfg.Clients {
-		if id == "" || record.Client.ID != id || record.Client.Name == "" || record.Digest == [sha256.Size]byte{} {
+	s := &snapshot{config: cfg, byDigest: make(map[[sha256.Size]byte]binding, len(cfg.Users))}
+	for id, record := range cfg.Users {
+		if id == "" || record.User.ID != id || record.User.Name == "" || record.Digest == [sha256.Size]byte{} {
 			return nil, errCorrupt
 		}
 		if _, duplicate := s.byDigest[record.Digest]; duplicate {
@@ -264,15 +264,15 @@ func newSnapshot(cfg config, prev *snapshot) (*snapshot, error) {
 		}
 		if seen == nil {
 			seen = new(atomic.Int64)
-			seen.Store(record.Client.LastSeen)
+			seen.Store(record.User.LastSeen)
 		}
-		s.byDigest[record.Digest] = binding{id, record.Client.Enabled, seen}
+		s.byDigest[record.Digest] = binding{id, record.User.Enabled, seen}
 	}
 	return s, nil
 }
 
-func (s *snapshot) client(rec credential) client {
-	v := rec.Client
+func (s *snapshot) user(rec credential) user {
+	v := rec.User
 	v.LastSeen = s.byDigest[rec.Digest].lastSeen.Load()
 	return v
 }
@@ -281,10 +281,10 @@ func (s *snapshot) client(rec credential) client {
 // configuration changes and graceful shutdown, never from the DNS path.
 func (s *snapshot) clone() config {
 	cfg := s.config
-	cfg.Clients = maps.Clone(cfg.Clients)
-	for id, rec := range cfg.Clients {
-		rec.Client = s.client(rec)
-		cfg.Clients[id] = rec
+	cfg.Users = maps.Clone(cfg.Users)
+	for id, rec := range cfg.Users {
+		rec.User = s.user(rec)
+		cfg.Users[id] = rec
 	}
 	return cfg
 }
@@ -344,13 +344,13 @@ func (c *Console) Close() error {
 	s := c.current.Load()
 	cfg := s.clone()
 	var err error
-	if !maps.Equal(cfg.Clients, s.Clients) {
+	if !maps.Equal(cfg.Users, s.Users) {
 		err = saveConfig(c.db, cfg, "", "")
 	}
 	return errors.Join(err, c.db.Close(), c.stats.Close())
 }
 
-// Authorize checks the exact, case-sensitive encoding sent by the client.
+// Authorize checks the exact, case-sensitive encoding of the supplied token.
 func (c *Console) Authorize(token string) (string, bool) {
 	if len(token) != 43 {
 		return "", false

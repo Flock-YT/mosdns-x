@@ -8,7 +8,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = (os.environ.get("CHROME") or shutil.which("google-chrome") or
           shutil.which("chromium") or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-PAGES = {"overview": 1100, "ranking/domains": 970, "clients": 820, "analysis": 1440}
+PAGES = {"overview": 1100, "ranking/domains": 970, "users": 820, "analysis": 1440}
 
 
 def main():

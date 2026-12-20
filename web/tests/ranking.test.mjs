@@ -3,12 +3,12 @@ import assert from 'node:assert/strict'
 import { distribution, rankPage, rankRows, rowsPerPage } from '../src/ranking.ts'
 
 const sample = Array.from({ length: 12 }, (_, i) => ({ name: 'id-' + i, count: 12 - i }))
-const rows = rankRows(sample, id => 'NAS ' + id.slice(3))
+const rows = rankRows(sample, id => 'Alice ' + id.slice(3))
 
-test('search matches display names without changing ranks or exposing device IDs', () => {
-  const match = rankPage(rows, ' nas 10 ', 2)
+test('search matches display names without changing ranks or exposing user IDs', () => {
+  const match = rankPage(rows, ' alice 10 ', 2)
   assert.equal(match.current, 1)
-  assert.deepEqual(match.rows, [{ rank: 11, name: 'id-10', label: 'NAS 10', count: 2 }])
+  assert.deepEqual(match.rows, [{ rank: 11, name: 'id-10', label: 'Alice 10', count: 2 }])
   assert.equal(rankPage(rows,'id-10',1).count,0)
 })
 

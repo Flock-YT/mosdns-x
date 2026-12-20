@@ -79,12 +79,12 @@ printf 'MOSDNS_UID=%s\nMOSDNS_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 **使用已发布的镜像**时，先在 [Releases](https://github.com/Flock-YT/mosdns-x/releases) 选择目标版本。将以下一行加入 `.env`，按需替换版本号，然后执行 `docker compose pull mosdns`。
 
 ```dotenv
-MOSDNS_IMAGE=flockyt/mosdns-x:v1.0.0-rc.1
+MOSDNS_IMAGE=flockyt/mosdns-x:v1.0.0
 ```
 
-[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.0.0-rc.1`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
+[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.0.0`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
 
-首个正式版发布后，`latest` 跟随最高正式版。候选版必须指定完整版本号。为便于回滚，建议固定版本。仓库更新不会自动替换运行中的容器，升级请按[备份、升级与回滚](#备份升级与回滚)操作。
+`latest` 跟随最高正式版。候选版必须指定完整版本号。为便于回滚，建议固定版本。仓库更新不会自动替换运行中的容器，升级请按[备份、升级与回滚](#备份升级与回滚)操作。
 
 **本地构建**时使用完整源码，移除 `.env` 中的远程镜像设置并执行 `unset MOSDNS_IMAGE`。若改动过前端，先在源码根目录运行 `go generate ./web`，再执行 `docker compose build`。
 
@@ -124,10 +124,12 @@ ssh -N -L 127.0.0.1:19090:127.0.0.1:9090 user@server
 
 1. 在管理员电脑打开 [http://127.0.0.1:19090](http://127.0.0.1:19090)，确认可以登录。
 2. 使用 `curl -sS -o /dev/null -w '%{http_code}\n' https://dns.example.com:8443/dns-query` 检查替换域名后的直连入口。缺少凭证应返回 `403`。如使用代理，还要检查代理规则。
-3. 添加测试客户端，配置完整专属链接，查询一个未缓存域名。检查控制台的最近查询时间与日志。停用后再次测试，确认客户端未自动回退到其他 DNS。
+3. 添加测试用户，在两台设备上配置同一条专属链接，分别查询一个未缓存的域名。检查两次查询是否都出现在该用户的日志中。停用该用户后再次测试，确认两台设备均无法使用该链接，且未自动回退到其他 DNS。
 4. DoH 使用 TCP，DoH3 使用 UDP。示例对外端口为 8443。无需 DoH3 时移除相应监听，并关闭对应 UDP 入口。
 
 ## 备份、升级与回滚
+
+从按设备管理的旧版升级时，控制台存储格式已变更。请在备份后按[控制台升级说明](console.md#配置与升级)使用新的空数据目录，重新初始化并分发用户链接。
 
 1. 记录当前版本与镜像标签，阅读目标版本的[升级说明](../CHANGELOG.md)。停止服务，备份原程序、配置、证书和完整数据目录，限制备份访问权限。
 2. 二进制部署只替换程序。Compose 部署修改 `.env` 的完整镜像标签并执行 `docker compose pull mosdns`，或更新源码后重新构建本地镜像。运行 `docker compose up -d --no-build --pull never`。

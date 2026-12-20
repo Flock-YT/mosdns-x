@@ -92,7 +92,7 @@ async function submit(){
       <section class="panel stack">
         <div class="split">
           <div class="row"><span class="tile mint"><Link2/></span><h2>DoH 基础地址</h2></div>
-          <a class="link" href="#clients">管理客户端</a>
+          <a class="link" href="#users">管理用户</a>
         </div>
         <code>{{ session?.publicURL }}</code>
       </section>
@@ -126,7 +126,7 @@ async function submit(){
       <div class="stack">
         <div class="notice warn"><Database/>
           <span v-if="confirmAction==='save'">新期限生效后将删除 {{ loss }}。清理后无法恢复。</span>
-          <span v-else-if="confirmAction==='clear'">将清除所有客户端的{{ clearLabels[target] }}，包括今天的数据。此操作无法撤销。</span>
+          <span v-else-if="confirmAction==='clear'">将清除所有用户的{{ clearLabels[target] }}，包括今天的数据。此操作无法撤销。</span>
           <span v-else>修改密码后，所有管理会话将立即失效。请使用新密码重新登录。</span>
         </div>
         <div v-if="error" class="notice danger" role="alert">{{ error }}</div>

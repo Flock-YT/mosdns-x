@@ -1,9 +1,9 @@
 import { computed, ref, shallowRef, watch, onMounted, onBeforeUnmount } from 'vue'
-import { api, errorText, session, type Client, type Settings, type Summary } from './api'
+import { api, errorText, session, type User, type Settings, type Summary } from './api'
 import { rollingRange } from './format'
 
 export const pages = {
-  overview: '运行概览', analysis: '流量分析', clients: '客户端', ranking: '排行榜',
+  overview: '运行概览', analysis: '流量分析', users: '用户管理', ranking: '排行榜',
   logs: '查询日志', security: '安全监控', settings: '系统设置',
 }
 export type Page = keyof typeof pages
@@ -11,11 +11,11 @@ const hash = ref(location.hash)
 export const rankingKind = computed(() => {
   if (hash.value === '#ranking/domains') return 'domains'
   if (hash.value === '#ranking/failures') return 'failures'
-  return 'clients'
+  return 'users'
 })
 export const failureLogs = computed(() => hash.value === '#logs/servfail')
 export const page = computed<Page>(() => {
-  if (rankingKind.value !== 'clients') return 'ranking'
+  if (rankingKind.value !== 'users') return 'ranking'
   if (failureLogs.value) return 'logs'
   const key = hash.value.slice(1)
   return Object.hasOwn(pages, key) ? key as Page : 'overview'
@@ -31,25 +31,25 @@ watch([page, session], () => {
   window.scrollTo(0, 0)
 }, { immediate: true })
 
-export const clients = shallowRef<Client[]>([])
-export const clientMap = computed(() => new Map(clients.value.map(c => [c.id, c])))
+export const users = shallowRef<User[]>([])
+export const userMap = computed(() => new Map(users.value.map(u => [u.id, u])))
 export const settings = shallowRef<Settings>()
 export const summary = shallowRef<Summary>()
 export const range = ref(86400)
 export const interval = shallowRef(rollingRange(range.value))
 export const previousPeriod = shallowRef<{ range: number; from: number; to: number }>()
-export const selectedClient = ref('')
+export const selectedUser = ref('')
 export const selectedDomain = ref('')
-export const filtered = computed(() => !!selectedClient.value || !!selectedDomain.value)
-export function clearFilters() { selectedClient.value = ''; selectedDomain.value = '' }
-export function selectClient(id: string) {
-  selectedClient.value = selectedClient.value === id ? '' : id
+export const filtered = computed(() => !!selectedUser.value || !!selectedDomain.value)
+export function clearFilters() { selectedUser.value = ''; selectedDomain.value = '' }
+export function selectUser(id: string) {
+  selectedUser.value = selectedUser.value === id ? '' : id
 }
 export function selectDomain(domain: string) {
   selectedDomain.value = selectedDomain.value === domain ? '' : domain
 }
-export function clientName(id: string) {
-  return clientMap.value.get(id)?.name || '已删除 · ' + id.slice(0, 6)
+export function userName(id: string) {
+  return userMap.value.get(id)?.name || '已删除 · ' + id.slice(0, 6)
 }
 export function setPeriod(seconds: number) {
   previousPeriod.value = undefined
@@ -77,7 +77,7 @@ export function queryString(includeFilters = true) {
   const { from, to } = interval.value
   const params = new URLSearchParams({ from: String(from), to: String(to) })
   if (includeFilters) {
-    if (selectedClient.value) params.set('clientId', selectedClient.value)
+    if (selectedUser.value) params.set('userId', selectedUser.value)
     if (selectedDomain.value) params.set('domain', '=' + selectedDomain.value)
   }
   return params
@@ -85,7 +85,7 @@ export function queryString(includeFilters = true) {
 export const busy = ref(false)
 export const error = ref('')
 export const ready = ref(false)
-const clientsLoaded = ref(false)
+const usersLoaded = ref(false)
 export const refreshed = ref(0)
 export const refreshVersion = ref(0)
 export const showWizard = ref(false)
@@ -98,21 +98,21 @@ export function notify(s: string) {
 }
 
 let token = 0
-let clientGeneration = 0
+let userGeneration = 0
 let pending: AbortController | undefined
-export function updateClient(client: Client, remove = false) {
-  clientGeneration++
-  if (remove) clients.value = clients.value.filter(c => c.id !== client.id)
-  else if (!clientMap.value.has(client.id)) clients.value = [client, ...clients.value]
-  else clients.value = clients.value.map(c => c.id === client.id ? client : c)
+export function updateUser(user: User, remove = false) {
+  userGeneration++
+  if (remove) users.value = users.value.filter(u => u.id !== user.id)
+  else if (!userMap.value.has(user.id)) users.value = [user, ...users.value]
+  else users.value = users.value.map(u => u.id === user.id ? user : u)
 }
-export async function loadClients(signal?: AbortSignal) {
-  const rev = ++clientGeneration
+export async function loadUsers(signal?: AbortSignal) {
+  const rev = ++userGeneration
   const before = session.value
-  const data = await api<{ clients: Client[] }>('clients', 'GET', undefined, signal)
-  if (rev === clientGeneration && before === session.value) {
-    clients.value = data.clients || []
-    clientsLoaded.value = true
+  const data = await api<{ users: User[] }>('users', 'GET', undefined, signal)
+  if (rev === userGeneration && before === session.value) {
+    users.value = data.users || []
+    usersLoaded.value = true
   }
 }
 export async function refresh(auto = false) {
@@ -127,7 +127,7 @@ export async function refresh(auto = false) {
     if (interval.value.to !== fresh.to) interval.value = fresh
   }
   if (!auto) refreshVersion.value++
-  const all = page.value === 'security' || page.value === 'clients'
+  const all = page.value === 'security' || page.value === 'users'
   const recent = rollingRange(3600)
   const query = page.value === 'settings' ? 'from=' + recent.from + '&to=' + recent.to : queryString(!all).toString()
   // Keep credential management available independently of a failed statistics read.
@@ -135,7 +135,7 @@ export async function refresh(auto = false) {
     if (page.value === 'logs') return
     const data = await api<Summary>('summary?' + query, 'GET', undefined, signal)
     if (seq !== token) return
-    for (const k of ['clients','domains','failures','types','protocols','rcodes','trend','heatmap','caches'] as const) data[k] ??= []
+    for (const k of ['users','domains','failures','types','protocols','rcodes','trend','heatmap','caches'] as const) data[k] ??= []
     summary.value = data
   }
   const loadSettings = async () => {
@@ -144,27 +144,27 @@ export async function refresh(auto = false) {
     const data = await api<Settings>('settings', 'GET', undefined, signal)
     if (seq === token && settings.value === current) settings.value = data
   }
-  const results = await Promise.allSettled([loadSummary(), loadSettings(), loadClients(signal)])
+  const results = await Promise.allSettled([loadSummary(), loadSettings(), loadUsers(signal)])
   if (seq !== token || !session.value) return
   const failed = results.find(r => r.status === 'rejected')
   error.value = failed ? errorText(failed.reason) : ''
-  ready.value = clientsLoaded.value && !!settings.value
+  ready.value = usersLoaded.value && !!settings.value
   if (!failed) refreshed.value = Math.floor(Date.now() / 1000)
   busy.value = false
 }
 export function useConsole() {
   let timer: number
   function poll() {
-    if (!document.hidden && (page.value === 'overview' || page.value === 'clients')) refresh(true)
+    if (!document.hidden && (page.value === 'overview' || page.value === 'users')) refresh(true)
   }
-  watch([page, session, range, () => range.value ? null : interval.value, selectedClient, selectedDomain], () => {
+  watch([page, session, range, () => range.value ? null : interval.value, selectedUser, selectedDomain], () => {
     const loggedIn = !!session.value
     if (!loggedIn) {
       token++
       pending?.abort()
       clearFilters()
-      clientsLoaded.value = false
-      clients.value = []
+      usersLoaded.value = false
+      users.value = []
       settings.value = undefined
       ready.value = false
       showWizard.value = false

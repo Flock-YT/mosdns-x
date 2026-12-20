@@ -45,7 +45,7 @@ import (
 var nopLogger = zap.NewNop()
 
 // Access is installed only on protected HTTPS listeners. A connection can
-// serve requests for different clients, so authorization is per request.
+// serve requests for different users, so authorization is per request.
 type Access interface {
 	Authorize(token string) (string, bool)
 	Seen(id, token string)
@@ -152,7 +152,7 @@ func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		meta.SetClientID(id)
+		meta.SetUserID(id)
 	} else if len(h.opts.Path) != 0 && req.URL().Path != h.opts.Path {
 		w.WriteHeader(http.StatusNotFound)
 		w.Write([]byte("invalid request path"))
@@ -160,7 +160,7 @@ func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
 		return
 	}
 	if access != nil {
-		// Do not let an authenticated device spoof IP-based plugin rules.
+		// Do not let an authenticated user spoof IP-based plugin rules.
 		if peer, err := netip.ParseAddrPort(req.GetRemoteAddr()); err == nil {
 			meta.SetClientAddr(peer.Addr())
 			if peer.Addr().IsLoopback() && h.opts.SrcIPHeader != "" {
@@ -198,7 +198,7 @@ func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
 		return
 	}
 	if access != nil {
-		access.Seen(meta.GetClientID(), token)
+		access.Seen(meta.GetUserID(), token)
 	}
 	h.answer(w, req, m, meta)
 }

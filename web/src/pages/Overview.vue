@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { defineAsyncComponent, computed } from 'vue'
-import { ArrowRight, Activity, Clock3, MonitorSmartphone, ShieldX, CircleGauge, Timer, TriangleAlert, ArrowUpRight, Zap, Plus } from '@lucide/vue'
+import { ArrowRight, Activity, Clock3, UsersRound, ShieldX, CircleGauge, Timer, TriangleAlert, ArrowUpRight, Zap, Plus } from '@lucide/vue'
 import RankList from '../components/RankList.vue'
-import { summary, clients, showWizard, filtered, interval, setCustom, go, selectedClient, selectedDomain, clientName, selectClient } from '../state'
+import { summary, users, showWizard, filtered, interval, setCustom, go, selectedUser, selectedDomain, userName, selectUser } from '../state'
 import { bucketBounds, num, short, period, ms, percent, span } from '../format'
 const Trend = defineAsyncComponent(() => import('../components/Trend.vue'))
 const data = computed(() => summary.value!)
@@ -14,7 +14,7 @@ const peak = computed(() => {
   if(to <= from) return
   return { from,to,count:points[index].total }
 })
-const zoom = computed(() => peak.value && data.value.trend.length>1 && !selectedClient.value && !selectedDomain.value)
+const zoom = computed(() => peak.value && data.value.trend.length>1 && !selectedUser.value && !selectedDomain.value)
 const speed = computed(() => {
   const elapsed = Math.max(1, Math.min(interval.value.to, Date.now()/1000)-(data.value.trend[0]?.time ?? interval.value.from))
   const qps = data.value.total/elapsed
@@ -37,18 +37,18 @@ function inspect() {
             <button class="btn" @click="inspect">{{ zoom ? '分析峰值' : '查看日志' }} <ArrowRight /></button>
           </template>
           <template v-else>
-            <button v-if="!clients.length" class="btn" @click="showWizard=true"><Plus />添加第一台设备</button>
-            <a v-else class="btn" href="#clients">检查客户端<ArrowRight /></a>
+            <button v-if="!users.length" class="btn" @click="showWizard=true"><Plus />添加第一位用户</button>
+            <a v-else class="btn" href="#users">查看用户<ArrowRight /></a>
           </template>
         </div>
         <Trend v-if="peak" :data="data.trend" kind="total" hero />
         <div v-else class="start">
-          <div class="target"><MonitorSmartphone :size="35"/></div>
-          <strong>{{ !clients.length?'尚未添加客户端':'当前时段暂无查询' }}</strong>
+          <div class="target"><UsersRound :size="35"/></div>
+          <strong>{{ !users.length?'尚未添加用户':'当前时段暂无查询' }}</strong>
         </div>
       </div>
       <div class="metrics">
-        <div><MonitorSmartphone/><span>活跃客户端</span><b>{{ num(data.active) }}<small>台</small></b></div>
+        <div><UsersRound/><span>活跃用户</span><b>{{ num(data.active) }}<small>人</small></b></div>
         <div><Clock3/><span>平均耗时</span><b>{{ data.total ? ms(data.avgMs) : '—' }}<small>ms</small></b></div>
         <a href="#security"><ShieldX/><span>{{ filtered?'全局拒绝':'授权拒绝' }}</span><b>{{ short(data.rejected) }}<small>次</small></b></a>
       </div>
@@ -57,16 +57,16 @@ function inspect() {
       <Zap />
       <div class="grow cluster wrap">
         <span>峰值时段 <strong>{{ span(peak.from,peak.to) }}</strong></span>
-        <span v-if="selectedClient && data.domains.length">热门域名 <strong>{{ data.domains[0].name }}</strong> · {{ percent(data.domains[0].count, data.total) }}</span>
-        <span v-else-if="data.clients.length">查询最多
-          <button class="link wrap" @click="selectClient(data.clients[0].name)">{{ clientName(data.clients[0].name) }}<ArrowUpRight :size="14"/></button>
-          占 {{ percent(data.clients[0].count, data.total) }}
+        <span v-if="selectedUser && data.domains.length">热门域名 <strong>{{ data.domains[0].name }}</strong> · {{ percent(data.domains[0].count, data.total) }}</span>
+        <span v-else-if="data.users.length">查询最多
+          <button class="link wrap" @click="selectUser(data.users[0].name)">{{ userName(data.users[0].name) }}<ArrowUpRight :size="14"/></button>
+          占 {{ percent(data.users[0].count, data.total) }}
         </span>
       </div>
       <a class="link" href="#analysis">流量分析<ArrowUpRight :size="15"/></a>
     </div>
     <div class="grid two">
-      <RankList kind="clients" :rows="data.clients" :total="data.total" :limit="5"/>
+      <RankList kind="users" :rows="data.users" :total="data.total" :limit="5"/>
       <RankList kind="domains" :rows="data.domains" :total="data.total" :limit="5"/>
     </div>
     <div class="grid more">

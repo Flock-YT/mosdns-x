@@ -16,7 +16,7 @@ import (
 
 type LogItem struct {
 	Time      int64   `json:"time"`
-	ClientID  string  `json:"clientId"`
+	UserID    string  `json:"userId"`
 	Domain    string  `json:"domain"`
 	Type      string  `json:"type"`
 	RCode     string  `json:"rcode"`
@@ -58,15 +58,15 @@ func writeLogs(b *bolt.Bucket, number uint32, events []record) error {
 // alter the interpretation of a trusted field. The other fields are internal
 // identifiers or names produced by the resolver.
 func dimensions(e Event) string {
-	return e.ClientID + "\x00" + e.Type + "\x00" + e.RCode + "\x00" + e.Protocol + "\x00" + e.Domain
+	return e.UserID + "\x00" + e.Type + "\x00" + e.RCode + "\x00" + e.Protocol + "\x00" + e.Domain
 }
 
-type fields struct{ client, qtype, rcode, protocol, domain []byte }
+type fields struct{ user, qtype, rcode, protocol, domain []byte }
 
 // All slices borrow storage from the current transaction.
 func readDimensions(row []byte) (fields, error) {
 	var e fields
-	for _, dst := range []*[]byte{&e.client, &e.qtype, &e.rcode, &e.protocol} {
+	for _, dst := range []*[]byte{&e.user, &e.qtype, &e.rcode, &e.protocol} {
 		var ok bool
 		*dst, row, ok = bytes.Cut(row, []byte{0})
 		if !ok {
@@ -78,7 +78,7 @@ func readDimensions(row []byte) (fields, error) {
 }
 
 func (e fields) matches(f filter) bool {
-	return (f.client == "" || f.client == string(e.client)) && (f.domain == "" || f.domain == string(e.domain) || !f.exact && bytes.Contains(e.domain, []byte(f.domain)))
+	return (f.user == "" || f.user == string(e.user)) && (f.domain == "" || f.domain == string(e.domain) || !f.exact && bytes.Contains(e.domain, []byte(f.domain)))
 }
 
 type logEntry struct {
@@ -88,11 +88,11 @@ type logEntry struct {
 
 // Logs returns newest first. The cursor is an exclusive upper bound, so
 // concurrent inserts do not shift subsequent pages as they would with offsets.
-func (s *Store) Logs(from, to time.Time, clientID, domain, qtype, rcode, cursor string, limit int) (LogPage, error) {
-	return s.LogsContext(context.Background(), from, to, clientID, domain, qtype, rcode, cursor, limit)
+func (s *Store) Logs(from, to time.Time, userID, domain, qtype, rcode, cursor string, limit int) (LogPage, error) {
+	return s.LogsContext(context.Background(), from, to, userID, domain, qtype, rcode, cursor, limit)
 }
 
-func (s *Store) LogsContext(ctx context.Context, from, to time.Time, clientID, domain, qtype, rcode, cursor string, limit int) (LogPage, error) {
+func (s *Store) LogsContext(ctx context.Context, from, to time.Time, userID, domain, qtype, rcode, cursor string, limit int) (LogPage, error) {
 	page := LogPage{Items: []LogItem{}}
 	if limit <= 0 {
 		limit = 50
@@ -128,7 +128,7 @@ func (s *Store) LogsContext(ctx context.Context, from, to time.Time, clientID, d
 		return page, nil
 	}
 	qtype, rcode = strings.ToUpper(qtype), strings.ToUpper(rcode)
-	f := newFilter(clientID, domain)
+	f := newFilter(userID, domain)
 	lo, hi := stamp(from), stamp(to)
 	if after != nil && bytes.Compare(after, hi) < 0 {
 		hi = after
@@ -170,8 +170,8 @@ func (s *Store) LogsContext(ctx context.Context, from, to time.Time, clientID, d
 					continue
 				}
 				item := LogItem{
-					Time:     int64(binary.BigEndian.Uint64(k)) / int64(time.Second),
-					ClientID: string(e.client), Domain: string(e.domain), Type: string(e.qtype),
+					Time:   int64(binary.BigEndian.Uint64(k)) / int64(time.Second),
+					UserID: string(e.user), Domain: string(e.domain), Type: string(e.qtype),
 					RCode: string(e.rcode), Protocol: string(e.protocol),
 					LatencyMs: float64(binary.BigEndian.Uint64(v)) / float64(time.Millisecond),
 				}

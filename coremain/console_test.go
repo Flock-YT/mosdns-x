@@ -107,8 +107,8 @@ type integrationResolver struct {
 
 func (r *integrationResolver) Exec(_ context.Context, q *query_context.Context, _ executable_seq.ExecutableChainNode) error {
 	r.count.Add(1)
-	if q.ReqMeta().GetClientID() == "" {
-		return fmt.Errorf("missing client ID")
+	if q.ReqMeta().GetUserID() == "" {
+		return fmt.Errorf("missing user ID")
 	}
 	msg := new(dns.Msg).SetReply(q.Q())
 	if q.Q().Question[0].Name == "error.example." {
@@ -199,10 +199,10 @@ func TestConsoleDoH(t *testing.T) {
 	api("POST", "login", `{"password":"`+pass+`"}`, &session)
 	csrf = session.CSRF
 	type issued struct {
-		Client struct{ ID string }
-		URL    string
+		User struct{ ID string }
+		URL  string
 	}
-	var phone, pc issued
+	var alice, bob issued
 	pool := x509.NewCertPool()
 	raw, err := x509.ParseCertificate(cert.Certificate[0])
 	require.NoError(t, err)
@@ -251,49 +251,62 @@ func TestConsoleDoH(t *testing.T) {
 	}
 	base := cfg.Console.PublicURL
 	query(h2, base, "empty.example.", "GET", 403)
-	api("POST", "clients", `{"name":"手机"}`, &phone)
-	api("POST", "clients", `{"name":"电脑"}`, &pc)
-	for _, bad := range []string{base + "/unknown", phone.URL + "/", strings.Replace(phone.URL, "/private/", "/private%2F", 1)} {
+	api("POST", "users", `{"name":"张三"}`, &alice)
+	api("POST", "users", `{"name":"李四"}`, &bob)
+	for _, bad := range []string{base + "/unknown", alice.URL + "/", strings.Replace(alice.URL, "/private/", "/private%2F", 1)} {
 		query(h2, bad, "no.example.", "POST", 403)
 	}
-	query(h3, phone.URL, "bad.", "POST", 400)
-	query(h2, phone.URL, "no-type.", "GET", 400)
-	query(h3, phone.URL, "no-class.", "POST", 400)
+	query(h3, alice.URL, "bad.", "POST", 400)
+	query(h2, alice.URL, "no-type.", "GET", 400)
+	query(h3, alice.URL, "no-class.", "POST", 400)
 	require.Zero(t, count.Load())
-	var list struct{ Clients []struct{ LastSeen int64 } }
-	api("GET", "clients", "", &list)
-	require.Len(t, list.Clients, 2)
-	for _, cl := range list.Clients {
-		require.Zero(t, cl.LastSeen)
+	var list struct{ Users []struct{ LastSeen int64 } }
+	api("GET", "users", "", &list)
+	require.Len(t, list.Users, 2)
+	for _, u := range list.Users {
+		require.Zero(t, u.LastSeen)
 	}
-	query(h2, phone.URL, "WWW.Example.", "GET", 200)
-	query(h3, phone.URL, "www.example.", "POST", 200)
-	query(h2, pc.URL, "error.example.", "POST", 200)
-	api("PATCH", "clients/"+pc.Client.ID, `{"enabled":false}`, nil)
-	require.True(t, query(h2, pc.URL, "error.example.", "GET", 403), "test must reuse the same connection")
-	old := phone.URL
-	api("POST", "clients/"+phone.Client.ID+"/reset", "{}", &phone)
+	// Two devices use the same link over separate DoH and DoH3 connections.
+	query(h2, alice.URL, "WWW.Example.", "GET", 200)
+	query(h2, alice.URL, "docs.example.", "GET", 200)
+	query(h3, alice.URL, "www.example.", "POST", 200)
+	query(h2, bob.URL, "error.example.", "POST", 200)
+	api("PATCH", "users/"+bob.User.ID, `{"enabled":false}`, nil)
+	require.True(t, query(h2, bob.URL, "error.example.", "GET", 403), "test must reuse the same connection")
+	query(h3, bob.URL, "error.example.", "POST", 403)
+	old := alice.URL
+	api("POST", "users/"+alice.User.ID+"/reset", "{}", &alice)
+	query(h2, old, "www.example.", "POST", 403)
 	query(h3, old, "www.example.", "GET", 403)
-	query(h3, phone.URL, "ok.example.", "GET", 200)
-	query(h2, phone.URL, "www.example.", "POST", 200)
-	require.EqualValues(t, 5, count.Load())
+	query(h3, alice.URL, "ok.example.", "GET", 200)
+	query(h2, alice.URL, "www.example.", "POST", 200)
+	require.EqualValues(t, 6, count.Load())
 	var s dnsstats.Summary
 	now := time.Now().Unix()
 	suffix := fmt.Sprintf("?from=%d&to=%d", now-3600, now+5)
 	api("GET", "summary"+suffix, "", &s)
-	require.EqualValues(t, 5, s.Total)
+	require.EqualValues(t, 6, s.Total)
 	require.EqualValues(t, 2, s.Active)
-	require.EqualValues(t, 6, s.Rejected)
+	require.EqualValues(t, 8, s.Rejected)
 	require.EqualValues(t, 3, s.Malformed)
 	require.EqualValues(t, 1, s.Failed)
 	require.Equal(t, dnsstats.Count{Name: "www.example", Count: 3}, s.Domains[0])
 	require.Len(t, s.Protocols, 2)
+	require.Equal(t, []dnsstats.Count{{Name: alice.User.ID, Count: 5}, {Name: bob.User.ID, Count: 1}}, s.Users)
+	var filtered dnsstats.Summary
+	api("GET", "summary"+suffix+"&userId="+alice.User.ID, "", &filtered)
+	require.EqualValues(t, 5, filtered.Total)
+	require.EqualValues(t, 1, filtered.Active)
+	require.Len(t, filtered.Protocols, 2)
 	var logs dnsstats.LogPage
-	api("GET", "logs"+suffix+"&clientId="+phone.Client.ID, "", &logs)
-	require.Len(t, logs.Items, 4)
+	api("GET", "logs"+suffix+"&userId="+alice.User.ID, "", &logs)
+	require.Len(t, logs.Items, 5)
+	for _, item := range logs.Items {
+		require.Equal(t, alice.User.ID, item.UserID)
+	}
 	rawLogs, err := os.ReadFile(cfg.Log.File)
 	require.NoError(t, err)
-	for _, link := range []string{old, pc.URL, phone.URL} {
+	for _, link := range []string{old, bob.URL, alice.URL} {
 		require.NotContains(t, string(rawLogs), strings.TrimPrefix(link, base+"/"))
 	}
 }

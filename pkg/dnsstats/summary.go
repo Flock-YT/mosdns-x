@@ -38,7 +38,7 @@ type Summary struct {
 	AvgMs     float64 `json:"avgMs"`
 	P95Ms     float64 `json:"p95Ms"`
 	Trend     []Point `json:"trend"`
-	Clients   []Count `json:"clients"`
+	Users     []Count `json:"users"`
 	Domains   []Count `json:"domains"`
 	Failures  []Count `json:"failures"`
 	Types     []Count `json:"types"`
@@ -56,9 +56,9 @@ const (
 	cache
 )
 
-// Minute aggregates retain enough information for client/domain filtering,
+// Minute aggregates retain enough information for user/domain filtering,
 // but no event timestamps or addresses. A sparse latency histogram can be
-// merged across minute, client or domain boundaries (unlike per-row p95s).
+// merged across minute, user or domain boundaries (unlike per-row p95s).
 // Bins are rounded up to 0.01 ms through 10 ms, 0.1 ms through 100 ms,
 // 1 ms through a second and 10 ms thereafter.
 func latencyBin(d time.Duration) uint32 {
@@ -167,14 +167,14 @@ func (m counts) rank(limit int) []Count {
 
 type aggregate struct {
 	Summary
-	from, step                        int64
-	match                             filter
-	elapsed                           float64
-	clients, types, rcodes, protocols counts
-	domains                           domainRanker
-	heat                              [7][24]uint64
-	latency                           map[uint32]uint64
-	cache                             map[string]Cache
+	from, step                      int64
+	match                           filter
+	elapsed                         float64
+	users, types, rcodes, protocols counts
+	domains                         domainRanker
+	heat                            [7][24]uint64
+	latency                         map[uint32]uint64
+	cache                           map[string]Cache
 }
 
 func stepSeconds(seconds int64) int64 {
@@ -234,7 +234,7 @@ func (a *aggregate) collect(k, v []byte) error {
 		}
 		a.Total += n
 		point.Total += n
-		a.clients.add(e.client, n)
+		a.users.add(e.user, n)
 		a.types.add(e.qtype, n)
 		a.rcodes.add(e.rcode, n)
 		a.protocols.add(e.protocol, n)
@@ -259,8 +259,8 @@ func (a *aggregate) collect(k, v []byte) error {
 }
 
 func (a *aggregate) finish() Summary {
-	a.Active = len(a.clients)
-	a.Clients = a.clients.rank(a.Active)
+	a.Active = len(a.users)
+	a.Users = a.users.rank(a.Active)
 	a.Types = a.types.rank(topLimit)
 	a.RCodes = a.rcodes.rank(topLimit)
 	a.Protocols = a.protocols.rank(topLimit)
@@ -295,12 +295,12 @@ func (a *aggregate) finish() Summary {
 }
 
 // Summary reports whole minutes overlapping [from,to). Rejection, malformed
-// and cache counters are global. Only query metrics have client/domain keys.
-func (s *Store) Summary(from, to time.Time, clientID, domain string) (Summary, error) {
-	return s.SummaryContext(context.Background(), from, to, clientID, domain)
+// and cache counters are global. Only query metrics have user/domain keys.
+func (s *Store) Summary(from, to time.Time, userID, domain string) (Summary, error) {
+	return s.SummaryContext(context.Background(), from, to, userID, domain)
 }
 
-func (s *Store) SummaryContext(ctx context.Context, from, to time.Time, clientID, domain string) (Summary, error) {
+func (s *Store) SummaryContext(ctx context.Context, from, to time.Time, userID, domain string) (Summary, error) {
 	if err := s.commandContext(ctx, request{}); err != nil {
 		return Summary{}, err
 	}
@@ -318,8 +318,8 @@ func (s *Store) SummaryContext(ctx context.Context, from, to time.Time, clientID
 	from = from.Truncate(time.Minute)
 	to = to.Add(time.Minute - time.Nanosecond).Truncate(time.Minute)
 	a := aggregate{
-		match: newFilter(clientID, domain), from: from.Unix(), step: stepSeconds(int64(to.Sub(from) / time.Second)),
-		clients: counts{}, types: counts{}, rcodes: counts{}, protocols: counts{},
+		match: newFilter(userID, domain), from: from.Unix(), step: stepSeconds(int64(to.Sub(from) / time.Second)),
+		users: counts{}, types: counts{}, rcodes: counts{}, protocols: counts{},
 		domains: domainRanker{dir: s.dir, ctx: ctx, seed: maphash.MakeSeed()},
 		cache:   map[string]Cache{}, latency: map[uint32]uint64{},
 	}

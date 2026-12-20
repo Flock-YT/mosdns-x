@@ -2,25 +2,25 @@
 import { computed, ref, watch } from 'vue'
 import {
   Activity, ArrowDown, Check, ChevronLeft, ChevronRight, Globe2, History,
-  MonitorSmartphone, Search, ShieldCheck, TriangleAlert,
+  UsersRound, Search, ShieldCheck, TriangleAlert,
 } from '@lucide/vue'
-import { clientName, go, rankingKind as kind, selectedClient, selectedDomain, selectClient, selectDomain, summary } from '../state'
+import { userName, go, rankingKind as kind, selectedUser, selectedDomain, selectUser, selectDomain, summary } from '../state'
 import { num, percent, short } from '../format'
 import { distribution, rankPage, rankRows, rowsPerPage } from '../ranking'
 import Empty from '../components/Empty.vue'
-import DeviceIcon from '../components/DeviceIcon.vue'
+import UserIcon from '../components/UserIcon.vue'
 
 const tabs = [
-  { key: 'clients', label: '客户端', icon: MonitorSmartphone, href: '#ranking' },
+  { key: 'users', label: '用户', icon: UsersRound, href: '#ranking' },
   { key: 'domains', label: '查询域名', icon: Globe2, href: '#ranking/domains' },
   { key: 'failures', label: '解析失败', icon: TriangleAlert, href: '#ranking/failures' },
 ] as const
 const data = computed(() => summary.value!)
-const clients = computed(() => kind.value === 'clients')
+const isUserRanking = computed(() => kind.value === 'users')
 const failed = computed(() => kind.value === 'failures')
-const selected = computed(() => clients.value ? selectedClient.value : selectedDomain.value)
+const selected = computed(() => isUserRanking.value ? selectedUser.value : selectedDomain.value)
 const total = computed(() => failed.value ? data.value.failed : data.value.total)
-const rows = computed(() => rankRows(data.value[kind.value], key => clients.value ? clientName(key) : key))
+const rows = computed(() => rankRows(data.value[kind.value], key => isUserRanking.value ? userName(key) : key))
 const chart = computed(() => distribution(rows.value, total.value))
 const query = ref('')
 const page = ref(1)
@@ -28,7 +28,7 @@ const size = ref(rowsPerPage)
 const result = computed(() => rankPage(rows.value, query.value, page.value, size.value))
 const sizes = computed(() => [rowsPerPage, 12, 24, 50, 100].filter((n, i, options) =>
   !i || options[i - 1] < rows.value.length || n === size.value))
-const scope = computed(() => clients.value ? '客户端' : '域名')
+const scope = computed(() => isUserRanking.value ? '用户' : '域名')
 const countTitle = computed(() => failed.value ? '失败次数' : '查询次数')
 const heading = computed(() => ['','第一名','前两名','前三名'][chart.value.top.length])
 watch(kind, () => { query.value = ''; page.value = 1 })
@@ -36,11 +36,11 @@ watch([query, size], () => { page.value = 1 })
 watch(() => result.value.pages, max => { page.value = Math.min(page.value, max) })
 
 function choose(key: string) {
-  if (clients.value) selectClient(key)
+  if (isUserRanking.value) selectUser(key)
   else selectDomain(key)
 }
 function logs(key: string) {
-  if (clients.value) selectedClient.value = key
+  if (isUserRanking.value) selectedUser.value = key
   else selectedDomain.value = key
   go(failed.value ? 'logs/servfail' : 'logs')
 }
@@ -96,7 +96,7 @@ function logs(key: string) {
       <div class="table" :key="kind">
         <div class="line labels">
           <div class="columns">
-            <span>排名</span><span>{{ clients ? '客户端名称' : '域名' }}</span>
+            <span>排名</span><span>{{ isUserRanking ? '用户名' : '域名' }}</span>
             <span class="amount">{{ countTitle }} <ArrowDown :size="13"/></span>
             <span class="ratio">{{ failed ? '失败占比' : '查询占比' }}</span>
           </div>
@@ -109,7 +109,7 @@ function logs(key: string) {
                   @click="choose(item.name)">
             <span class="position">{{ String(item.rank).padStart(2,'0') }}</span>
             <span class="name">
-              <DeviceIcon v-if="clients" :name="item.label"/>
+              <UserIcon v-if="isUserRanking" :name="item.label"/>
               <span class="wrap">{{ item.label }}</span><Check v-if="selected===item.name" :size="15"/>
             </span>
             <b class="amount" :title="num(item.count)">{{ short(item.count) }}</b>
@@ -125,7 +125,7 @@ function logs(key: string) {
         </div>
       </div>
       <div v-if="query.trim() || result.count>rowsPerPage" class="footer">
-        <span>{{ query.trim() ? '匹配 ' + num(result.count) + ' 项' : !clients && rows.length===100 ? '前 100 项' : '共 ' + num(result.count) + ' 项' }}</span>
+        <span>{{ query.trim() ? '匹配 ' + num(result.count) + ' 项' : !isUserRanking && rows.length===100 ? '前 100 项' : '共 ' + num(result.count) + ' 项' }}</span>
         <div v-if="result.count>rowsPerPage" class="pager">
           <select v-model="size" aria-label="每页条数">
             <option v-for="n in sizes" :key="n" :value="n">每页 {{ n }} 条</option>

@@ -1,33 +1,33 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
-  ArrowRight, Check, CircleAlert, Clock3, Copy, KeyRound, MonitorSmartphone,
+  ArrowRight, Check, CircleAlert, Clock3, Copy, KeyRound, UserRoundPlus,
   ShieldCheck, Link2, LoaderCircle,
 } from '@lucide/vue'
 import DialogBox from './DialogBox.vue'
 import { api, errorText, type Credential } from '../api'
-import { clientMap, loadClients, refresh, updateClient } from '../state'
+import { userMap, loadUsers, refresh, updateUser } from '../state'
 import { stamp } from '../format'
 const props = defineProps<{ issued?: Credential }>()
 const emit = defineEmits<{close: []}>()
 const issued = ref(props.issued)
 const step = ref(props.issued ? 2 : 1)
-const name = ref(props.issued?.client.name || '')
+const name = ref(props.issued?.user.name || '')
 const error = ref('')
 const busy = ref(false)
 const copied = ref(false)
 const link = ref<HTMLInputElement>()
 const checkClose = ref(false)
-const active = computed(() => issued.value && clientMap.value.get(issued.value.client.id))
+const active = computed(() => issued.value && userMap.value.get(issued.value.user.id))
 const received = computed(() => !!active.value?.lastSeen)
 const state = computed(() => step.value === 3 && received.value ? 4 : step.value)
-const titles = ['','添加客户端','配置专属链接','等待首次查询','已收到首次查询']
+const titles = ['','添加用户','配置专属链接','等待首次查询','已收到首次查询']
 async function create() {
   if (!name.value.trim() || busy.value) return
   busy.value = true
   try {
-    issued.value = await api<Credential>('clients','POST',{name:name.value.trim()})
-    updateClient(issued.value.client)
+    issued.value = await api<Credential>('users','POST',{name:name.value.trim()})
+    updateUser(issued.value.user)
     step.value = 2
     error.value = ''
   } catch (e) { error.value = errorText(e) }
@@ -50,7 +50,7 @@ let checking = false
 async function check() {
   if (checking || document.hidden || step.value !== 3 || received.value) return
   checking = true
-  try { await loadClients(); error.value = '' }
+  try { await loadUsers(); error.value = '' }
   catch (e) { error.value = errorText(e) }
   finally { checking = false }
 }
@@ -70,19 +70,19 @@ function close() {
           <Check v-if="state>i+1" :size="15" /><template v-else>0{{ i+1 }}</template> {{ label }}
         </li>
       </ol>
-      <div class="tile" :class="{mint:received}"><component :is="[null,MonitorSmartphone,Link2,Clock3,ShieldCheck][state]" :size="23" /></div>
+      <div class="tile" :class="{mint:received}"><component :is="[null,UserRoundPlus,Link2,Clock3,ShieldCheck][state]" :size="23" /></div>
       <div v-if="error" role="alert" class="notice danger"><CircleAlert />{{ error }}</div>
       <form v-if="step===1" class="stack" @submit.prevent="create">
-        <div><label for="name">客户端名称</label><input id="name" v-model="name" autofocus placeholder="例如 家中手机" maxlength="64" required /></div>
+        <div><label for="name">用户名</label><input id="name" v-model="name" autofocus placeholder="例如 张三" maxlength="64" required /></div>
         <button class="btn primary" :disabled="busy || !name.trim()"><LoaderCircle v-if="busy" class="spin" />生成专属链接<ArrowRight /></button>
       </form>
       <template v-else-if="step===2 && issued">
-        <p class="wrap">在「{{ name }}」的加密 DNS 设置中选择 DNS over HTTPS，填入以下完整链接。</p>
+        <p class="wrap">「{{ name }}」的所有设备共用这条链接。请在每台设备的加密 DNS 设置中选择 DNS over HTTPS，填入完整链接。</p>
         <div class="row">
           <input ref="link" :value="issued.url" readonly aria-label="DoH 专属链接" spellcheck="false" @focus="link?.select()" />
           <button class="btn soft" @click="copy"><Check v-if="copied" /><Copy v-else />{{ copied ? '已复制' : '复制' }}</button>
         </div>
-        <div class="notice warn"><KeyRound /><div>链接仅显示一次，持有者均可使用。请妥善保存，泄露后立即重置。</div></div>
+        <div class="notice warn"><KeyRound /><div>链接仅显示一次。任何持有者的查询都会计入该用户，请妥善保存，泄露后立即重置。</div></div>
         <div v-if="checkClose" class="actions">
           <button class="btn" @click="checkClose=false">继续配置</button>
           <button class="btn danger" @click="close">确认关闭并隐藏链接</button>
@@ -91,7 +91,7 @@ function close() {
         <button v-else class="btn primary" @click="step=3;error='';checkClose=false;check()">已配置，验证连接<ArrowRight /></button>
       </template>
       <template v-else-if="!received">
-        <div class="row"><LoaderCircle class="spin" /><p class="wrap">请在「{{ name }}」上打开一个新网站。</p></div>
+        <div class="row"><LoaderCircle class="spin" /><p class="wrap">请在「{{ name }}」已配置的任一设备上打开一个新网站。</p></div>
         <details><summary>未收到查询？</summary><p>请检查加密 DNS 设置、链接后缀和服务器证书。</p></details>
         <div class="actions"><button class="btn" @click="step=2">返回链接</button><button class="btn primary" @click="close">稍后查看</button></div>
       </template>

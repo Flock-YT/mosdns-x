@@ -20,43 +20,43 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-func (c *Console) listClients(*request) (any, error) {
+func (c *Console) listUsers(*request) (any, error) {
 	s := c.current.Load()
-	list := make([]client, 0, len(s.Clients))
-	for _, rec := range s.Clients {
-		list = append(list, s.client(rec))
+	list := make([]user, 0, len(s.Users))
+	for _, rec := range s.Users {
+		list = append(list, s.user(rec))
 	}
-	slices.SortFunc(list, func(a, b client) int {
+	slices.SortFunc(list, func(a, b user) int {
 		return cmp.Or(cmp.Compare(b.CreatedAt, a.CreatedAt), cmp.Compare(a.ID, b.ID))
 	})
-	return map[string][]client{"clients": list}, nil
+	return map[string][]user{"users": list}, nil
 }
 
 func checkName(cfg config, id, name string) error {
 	if name == "" || utf8.RuneCountInString(name) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return invalid("客户端名称须为 1 到 64 个字符，不能包含控制字符")
+		return invalid("用户名须为 1 到 64 个字符，不能包含控制字符")
 	}
-	for otherID, rec := range cfg.Clients {
-		if id != otherID && strings.EqualFold(rec.Client.Name, name) {
-			return &apiError{409, "已有同名客户端，请换一个名称"}
+	for otherID, rec := range cfg.Users {
+		if id != otherID && strings.EqualFold(rec.User.Name, name) {
+			return &apiError{409, "已有同名用户，请换一个名称"}
 		}
 	}
 	return nil
 }
 
-func (c *Console) editClient(r *request) (any, error) {
+func (c *Console) editUser(r *request) (any, error) {
 	cfg := c.current.Load().clone()
 	id := r.PathValue("id")
-	rec, exists := cfg.Clients[id]
+	rec, exists := cfg.Users[id]
 	if id != "" && !exists {
-		return nil, &apiError{404, "该客户端已删除或不存在"}
+		return nil, &apiError{404, "该用户已删除或不存在"}
 	}
 	var action, token string
-	previous := rec.Client
+	previous := rec.User
 	switch r.Method {
 	case http.MethodDelete:
-		delete(cfg.Clients, id)
-		return nil, c.commit(cfg, "删除客户端", clientDetail(rec.Client, nil))
+		delete(cfg.Users, id)
+		return nil, c.commit(cfg, "删除用户", userDetail(rec.User, nil))
 	case http.MethodPost:
 		if id == "" {
 			var input struct {
@@ -65,15 +65,15 @@ func (c *Console) editClient(r *request) (any, error) {
 			if err := r.decode(&input); err != nil {
 				return nil, err
 			}
-			action = "添加客户端"
+			action = "添加用户"
 			id = rand.Text()
-			rec.Client = client{ID: id, Name: strings.TrimSpace(input.Name), Enabled: true, CreatedAt: time.Now().Unix()}
-			if err := checkName(cfg, id, rec.Client.Name); err != nil {
+			rec.User = user{ID: id, Name: strings.TrimSpace(input.Name), Enabled: true, CreatedAt: time.Now().Unix()}
+			if err := checkName(cfg, id, rec.User.Name); err != nil {
 				return nil, err
 			}
 		} else {
-			action = "重置客户端凭证"
-			rec.Client.LastSeen = 0
+			action = "重置用户凭证"
+			rec.User.LastSeen = 0
 		}
 		token = randomToken()
 		rec.Digest = sha256.Sum256([]byte(token))
@@ -89,40 +89,40 @@ func (c *Console) editClient(r *request) (any, error) {
 			return nil, invalid("请提供名称或启用状态")
 		}
 		if input.Name != nil {
-			rec.Client.Name = strings.TrimSpace(*input.Name)
-			if err := checkName(cfg, id, rec.Client.Name); err != nil {
+			rec.User.Name = strings.TrimSpace(*input.Name)
+			if err := checkName(cfg, id, rec.User.Name); err != nil {
 				return nil, err
 			}
-			action = "重命名客户端"
+			action = "重命名用户"
 		}
 		if input.Enabled != nil {
-			rec.Client.Enabled = *input.Enabled
+			rec.User.Enabled = *input.Enabled
 			if input.Name != nil {
-				action = "修改客户端名称和状态"
+				action = "修改用户名和状态"
 			} else if *input.Enabled {
-				action = "启用客户端"
+				action = "启用用户"
 			} else {
-				action = "停用客户端"
+				action = "停用用户"
 			}
 		}
 	}
-	cfg.Clients[id] = rec
-	var before *client
+	cfg.Users[id] = rec
+	var before *user
 	if r.Method == http.MethodPatch {
 		before = &previous
 	}
-	if err := c.commit(cfg, action, clientDetail(rec.Client, before)); err != nil {
+	if err := c.commit(cfg, action, userDetail(rec.User, before)); err != nil {
 		return nil, err
 	}
-	result := map[string]any{"client": c.current.Load().client(rec)}
+	result := map[string]any{"user": c.current.Load().user(rec)}
 	if token != "" {
 		result["url"] = c.publicURL + "/" + token
 	}
 	return result, nil
 }
 
-func clientDetail(v client, before *client) string {
-	label := func(c client) string {
+func userDetail(v user, before *user) string {
+	label := func(c user) string {
 		state := "停用"
 		if c.Enabled {
 			state = "启用"
@@ -235,7 +235,7 @@ func (c *Console) usage(r *request) (any, error) {
 		return nil, invalid("请选择有效的起止时间")
 	}
 	from, to := time.Unix(first, 0), time.Unix(last, 0)
-	id, domain := params.Get("clientId"), params.Get("domain")
+	id, domain := params.Get("userId"), params.Get("domain")
 	if r.Pattern == "GET "+apiPath+"summary" {
 		summary, err := c.stats.SummaryContext(r.Context(), from, to, id, domain)
 		c.auditHealth(&summary.Storage)

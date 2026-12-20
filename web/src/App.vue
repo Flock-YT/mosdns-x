@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import {
   Activity, BarChart3, CheckCircle2, CircleAlert,
-  LayoutDashboard, ListFilter, LoaderCircle, LogOut, Menu, MonitorSmartphone, Plus,
+  LayoutDashboard, ListFilter, LoaderCircle, LogOut, Menu, UsersRound, Plus,
   RefreshCw, Settings2, ShieldHalf, UserRound, X,
 } from '@lucide/vue'
 import { api, session, booting, bootError, initSession, errorText } from './api'
@@ -23,13 +23,13 @@ const sections = {
   analysis: { icon: Activity, view: defineAsyncComponent(() => import('./pages/Analysis.vue')) },
   ranking: { icon: BarChart3, view: defineAsyncComponent(() => import('./pages/Rankings.vue')) },
   logs: { icon: ListFilter, view: defineAsyncComponent(() => import('./pages/Logs.vue')) },
-  clients: { icon: MonitorSmartphone, view: defineAsyncComponent(() => import('./pages/Clients.vue')) },
+  users: { icon: UsersRound, view: defineAsyncComponent(() => import('./pages/Users.vue')) },
   security: { icon: ShieldHalf, view: defineAsyncComponent(() => import('./pages/Security.vue')) },
   settings: { icon: Settings2, view: defineAsyncComponent(() => import('./pages/Settings.vue')) },
 }
 const nav: { label: string; keys: Page[] }[] = [
   { label: '数据洞察', keys: ['overview', 'analysis', 'ranking', 'logs'] },
-  { label: '管理', keys: ['clients', 'security', 'settings'] },
+  { label: '管理', keys: ['users', 'security', 'settings'] },
 ]
 const drawer = ref(false)
 const menuButton = ref<HTMLButtonElement>()
@@ -89,13 +89,13 @@ onMounted(initSession)
         <button ref="menuButton" class="icon-btn mobile" aria-label="打开菜单" :aria-expanded="drawer" @click="drawer = true"><Menu :size="22" /></button>
         <h1>{{ pages[page] }}</h1>
         <div class="row push tools">
-          <span v-if="refreshed && !error && ['overview','clients'].includes(page)" class="sync small row">
+          <span v-if="refreshed && !error && ['overview','users'].includes(page)" class="sync small row">
             <i />{{ time(refreshed,true) }} 更新
           </span>
           <button class="icon-btn" aria-label="刷新数据" title="刷新数据" :disabled="busy" @click="refresh()"><RefreshCw :class="{spin:busy}" /></button>
           <ThemeButton />
-          <button v-if="page === 'overview' || page === 'clients'" class="btn primary" @click="showWizard = true">
-            <Plus />添加客户端
+          <button v-if="page === 'overview' || page === 'users'" class="btn primary" @click="showWizard = true">
+            <Plus />添加用户
           </button>
         </div>
       </header>
@@ -106,7 +106,7 @@ onMounted(initSession)
           <button class="link" @click="refresh()">重试</button>
         </div>
         <StorageNotice v-if="summary" :storage="summary.storage" :hide-link="page==='settings'" />
-        <component v-if="ready && (summary || ['logs','clients','settings'].includes(page))" :is="sections[page].view" />
+        <component v-if="ready && (summary || ['logs','users','settings'].includes(page))" :is="sections[page].view" />
         <div v-else-if="!error" class="stack" aria-label="加载中" role="status">
           <div class="skeleton" /><div class="grid two"><div class="skeleton" /><div class="skeleton" /></div>
         </div>

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ArrowLeft, CalendarDays, CalendarClock, X, FilterX, MonitorSmartphone, Globe2 } from '@lucide/vue'
+import { ArrowLeft, CalendarDays, CalendarClock, X, FilterX, UserRound, Globe2 } from '@lucide/vue'
 import {
-  page, interval, range, previousPeriod, backToPeriod, setPeriod, setCustom, selectedClient, selectedDomain,
-  clearFilters, filtered, clientName, settings,
+  page, interval, range, previousPeriod, backToPeriod, setPeriod, setCustom, selectedUser, selectedDomain,
+  clearFilters, filtered, userName, settings,
 } from '../state'
 import { datetime, span } from '../format'
 import DialogBox from './DialogBox.vue'
@@ -47,8 +47,8 @@ function submit() {
         <button :aria-pressed="range===0" @click="open"><CalendarClock :size="14" /> 自定义</button>
       </div>
     </div>
-    <div v-if="page!=='security' && page!=='clients' && filtered" class="cluster filters">
-      <button v-if="selectedClient" class="tag" @click="selectedClient=''"><MonitorSmartphone :size="15" />{{ clientName(selectedClient) }}<X :size="14" /></button>
+    <div v-if="page!=='security' && page!=='users' && filtered" class="cluster filters">
+      <button v-if="selectedUser" class="tag" @click="selectedUser=''"><UserRound :size="15" />{{ userName(selectedUser) }}<X :size="14" /></button>
       <button v-if="selectedDomain" class="tag" @click="selectedDomain=''"><Globe2 :size="15" />{{ selectedDomain }}<X :size="14" /></button>
       <button class="link" @click="clearFilters"><FilterX :size="15" />清除筛选</button>
     </div>

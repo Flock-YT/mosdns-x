@@ -2,35 +2,35 @@
 import { computed } from 'vue'
 import { ChevronRight, Check, ArrowUpRight, ChartNoAxesColumn } from '@lucide/vue'
 import type { Row } from '../api'
-import { clientName, selectClient, selectDomain, selectedClient, selectedDomain } from '../state'
+import { userName, selectUser, selectDomain, selectedUser, selectedDomain } from '../state'
 import { num } from '../format'
-import DeviceIcon from './DeviceIcon.vue'
+import UserIcon from './UserIcon.vue'
 import Empty from './Empty.vue'
 
-const props = defineProps<{ kind:'clients'|'domains'; rows: Row[]; total:number; limit:number }>()
-const isClient = computed(() => props.kind === 'clients')
-const selected = computed(()=>isClient.value?selectedClient.value:selectedDomain.value)
-const title = computed(() => isClient.value ? '客户端排行' : '域名排行')
+const props = defineProps<{ kind:'users'|'domains'; rows: Row[]; total:number; limit:number }>()
+const isUser = computed(() => props.kind === 'users')
+const selected = computed(()=>isUser.value?selectedUser.value:selectedDomain.value)
+const title = computed(() => isUser.value ? '用户排行' : '域名排行')
 function choose(name:string) {
-  if(isClient.value) selectClient(name)
+  if(isUser.value) selectUser(name)
   else selectDomain(name)
 }
 </script>
 <template>
   <section class="panel ranks">
     <div class="split heading"><h2>{{ title }}</h2>
-      <a class="link" :href="isClient ? '#ranking' : '#ranking/domains'" :aria-label="'查看全部'+title">查看全部 <ArrowUpRight :size="15" /></a>
+      <a class="link" :href="isUser ? '#ranking' : '#ranking/domains'" :aria-label="'查看全部'+title">查看全部 <ArrowUpRight :size="15" /></a>
     </div>
     <div v-if="rows.length" class="rank-list">
       <button v-for="(entry,i) of rows.slice(0,limit)" :key="entry.name" class="rank" :aria-pressed="selected===entry.name" @click="choose(entry.name)">
-        <DeviceIcon v-if="isClient" :name="clientName(entry.name)" />
+        <UserIcon v-if="isUser" :name="userName(entry.name)" />
         <span v-else class="index">{{ String(i+1).padStart(2,'0') }}</span>
         <span class="grow">
           <span class="row">
-            <span class="grow wrap">{{ isClient ? clientName(entry.name) : entry.name }}</span>
+            <span class="grow wrap">{{ isUser ? userName(entry.name) : entry.name }}</span>
             <b>{{ num(entry.count) }}</b>
           </span>
-          <span class="track" :class="{mint:!isClient}"><i :style="{ width: (total?100*entry.count/total:0)+'%' }"></i></span>
+          <span class="track" :class="{mint:!isUser}"><i :style="{ width: (total?100*entry.count/total:0)+'%' }"></i></span>
         </span>
         <Check v-if="selected===entry.name" :size="16"/><ChevronRight v-else :size="16" />
       </button>

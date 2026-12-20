@@ -239,13 +239,13 @@ func (h lifecycleHandler) ServeDNS(ctx context.Context, msg *dns.Msg, meta *quer
 	if h.m.console == nil {
 		return h.handler.ServeDNS(ctx, msg, meta)
 	}
-	if meta == nil || meta.GetClientID() == "" || len(msg.Question) != 1 {
+	if meta == nil || meta.GetUserID() == "" || len(msg.Question) != 1 {
 		return nil, errors.New("missing authorized DNS question")
 	}
 	// Snapshot the incoming question before a plugin can rewrite it.
 	q := msg.Question[0]
 	e := dnsstats.Event{
-		Time: time.Now(), ClientID: meta.GetClientID(), Protocol: "DoH",
+		Time: time.Now(), UserID: meta.GetUserID(), Protocol: "DoH",
 		Domain: strings.TrimSuffix(dns.CanonicalName(q.Name), "."),
 		Type:   dnsutils.QtypeToString(q.Qtype),
 	}

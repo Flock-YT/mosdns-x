@@ -31,8 +31,8 @@ func testStore(t *testing.T, dir string) *Store {
 	return s
 }
 
-func event(at time.Time, client, domain string) Event {
-	return Event{Time: at, Domain: domain, ClientID: client, Protocol: "DoH", Type: "A", RCode: "NOERROR", Latency: time.Millisecond}
+func event(at time.Time, user, domain string) Event {
+	return Event{Time: at, Domain: domain, UserID: user, Protocol: "DoH", Type: "A", RCode: "NOERROR", Latency: time.Millisecond}
 }
 
 func summary(t *testing.T, s *Store) Summary {
@@ -70,7 +70,7 @@ func TestSummary(t *testing.T) {
 	e.RCode = "NXDOMAIN"
 	e.Latency = 95 * time.Millisecond
 	s.Record(e)
-	s.Record(Event{Rejected: true, ClientID: "raw-token", Domain: "raw-path"})
+	s.Record(Event{Rejected: true, UserID: "raw-token", Domain: "raw-path"})
 	s.Record(Event{Malformed: true, Domain: "bad-message"})
 	s.RecordCache(first, Cache{"cache-B", 3, 2, 1})
 	s.RecordCache(first, Cache{"cache-B", 4, 3, 0})
@@ -92,7 +92,7 @@ func TestSummary(t *testing.T) {
 		t.Fatalf("trend %+v", v.Trend)
 	}
 	if !slices.Equal(v.Domains, []Count{{"example.com", 18}, {"one.example.com", 1}, {"two.example.com", 1}}) ||
-		!slices.Equal(v.Clients, []Count{{"alpha", 19}, {"beta", 1}}) || !slices.Equal(v.Failures, []Count{{"one.example.com", 1}}) || !slices.Equal(v.RCodes, []Count{{"NOERROR", 18}, {"NXDOMAIN", 1}, {"SERVFAIL", 1}}) || v.Types[0] != (Count{"A", 19}) || v.Protocols[1] != (Count{"DoH3", 1}) {
+		!slices.Equal(v.Users, []Count{{"alpha", 19}, {"beta", 1}}) || !slices.Equal(v.Failures, []Count{{"one.example.com", 1}}) || !slices.Equal(v.RCodes, []Count{{"NOERROR", 18}, {"NXDOMAIN", 1}, {"SERVFAIL", 1}}) || v.Types[0] != (Count{"A", 19}) || v.Protocols[1] != (Count{"DoH3", 1}) {
 		t.Fatalf("incorrect rankings %+v", v)
 	}
 	if len(v.Heatmap) != 168 || v.Heatmap[int(first.Local().Weekday())*24+first.Local().Hour()].Count == 0 {
@@ -156,7 +156,7 @@ func TestLogCursorAndRotation(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, item := range v.Items {
-			if item.LatencyMs != 1 || item.Protocol != "DoH" || item.ClientID != "a" {
+			if item.LatencyMs != 1 || item.Protocol != "DoH" || item.UserID != "a" {
 				t.Fatalf("bad log %+v", item)
 			}
 			results = append(results, item.Domain)
@@ -334,12 +334,12 @@ func TestPruneWithinLongSegment(t *testing.T) {
 		s.Record(event(start.Add(-2*time.Minute), "c", fmt.Sprintf("host-%06d.test", i)))
 	}
 	for i := range 110 {
-		s.Record(event(start, fmt.Sprintf("client-%04d", i), fmt.Sprintf("kept-%03d.test", i)))
+		s.Record(event(start, fmt.Sprintf("user-%04d", i), fmt.Sprintf("kept-%03d.test", i)))
 	}
 	s.SetSettings(Settings{StatsDays: 1, LogDays: 1, LogEnabled: true})
 	s.SetSettings(Settings{StatsDays: 30, LogDays: 7, LogEnabled: true})
 	v := summary(t, s)
-	if v.Total != 110 || len(v.Domains) != 100 || v.Active != 110 || len(v.Clients) != 110 || v.Domains[99].Name != "kept-099.test" || v.Storage.LastError != "" {
+	if v.Total != 110 || len(v.Domains) != 100 || v.Active != 110 || len(v.Users) != 110 || v.Domains[99].Name != "kept-099.test" || v.Storage.LastError != "" {
 		t.Fatal(v.Total, v.Active, v.Storage)
 	}
 	if n := len(logs(t, s)); n != 110 {
@@ -401,8 +401,8 @@ func TestLiveQPS(t *testing.T) {
 	s.Record(e)
 	s.Record(event(now.Add(-10*time.Second), "a", "stale.test"))
 	s.Record(event(now.Add(time.Second), "b", "future.test"))
-	s.Record(Event{ClientID: "a", Rejected: true})
-	s.Record(Event{ClientID: "a", Malformed: true})
+	s.Record(Event{UserID: "a", Rejected: true})
+	s.Record(Event{UserID: "a", Malformed: true})
 	s.RecordCache(now, Cache{Name: "cache", Queries: 19})
 	check(0.2)
 	clock.Add(1)

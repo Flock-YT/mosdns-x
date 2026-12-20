@@ -3,14 +3,14 @@
 [![CI](https://github.com/Flock-YT/mosdns-x/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Flock-YT/mosdns-x/actions/workflows/test.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
-**用一台 DNS 转发器管理多台设备的访问权限，查看每台设备的解析记录。** 管理员为每个客户端生成独立的加密 DNS 链接。设备丢失时，可以只停用这条链接，其他设备照常解析。
+**按用户管理 DNS 访问权限，查看每位用户的解析记录。** 管理员为每位用户生成一条加密 DNS 专属链接。同一人的手机和电脑共用链接，查询量合并统计。停用某位用户时，其他用户仍可正常解析。
 
 [Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) · [下载发行包](https://github.com/Flock-YT/mosdns-x/releases) · [部署与升级](docs/deployment.md) · [控制台配置](docs/console.md) · [更新日志](CHANGELOG.md) · [参与开发](CONTRIBUTING.md)
 
-![运行概览，展示最近 24 小时查询趋势、峰值、客户端与域名排行](docs/images/overview.png)
+![运行概览，展示最近 24 小时查询趋势、峰值、用户与域名排行](docs/images/overview.png)
 
 <details>
-<summary>查看更多截图 · 流量分析、域名排行、客户端管理</summary>
+<summary>查看更多截图 · 流量分析、域名排行、用户管理</summary>
 
 所有截图均来自离线预览，使用模拟请求和示例域名。
 
@@ -18,19 +18,19 @@
 | --- | --- |
 | [![流量分析](docs/images/analysis.png)](docs/images/analysis.png) | [![域名排行](docs/images/ranking.png)](docs/images/ranking.png) |
 
-![客户端的查询次数、最近访问时间、启用状态与凭证管理](docs/images/clients.png)
+![用户的查询次数、最近访问时间、启用状态与凭证管理](docs/images/users.png)
 
 </details>
 
 ## 与上游主分支的区别
 
-本仓库由 Flock-YT 独立维护。下表以 [pmkol/mosdns-x 主分支](https://github.com/pmkol/mosdns-x/tree/main) 的共同基线 [v26.05.25 · 10d52d1](https://github.com/pmkol/mosdns-x/tree/10d52d14255b97f73ff90e5d68705f240b20d071) 为准。维护版使用独立的 `v1.0.0-rc.1` 等版本号，命令仍为 `mosdns`。
+本仓库由 Flock-YT 独立维护。下表以 [pmkol/mosdns-x 主分支](https://github.com/pmkol/mosdns-x/tree/main) 的共同基线 [v26.05.25 · 10d52d1](https://github.com/pmkol/mosdns-x/tree/10d52d14255b97f73ff90e5d68705f240b20d071) 为准。维护版使用独立的 `v1.0.0` 等版本号，命令仍为 `mosdns`。
 
 | 使用场景 | 上游基线 | Flock-YT 维护版 |
 | --- | --- | --- |
 | 常规 DNS 转发 | 插件流水线，支持 UDP、TCP、DoT、DoQ、DoH 和 DoH3 | 省略 `console` 时保留原监听方式 |
-| 多设备接入 | 通过配置和插件设置规则 | 可选单管理员控制台，按专属链接识别、停用、重置或删除客户端 |
-| 排查异常流量 | 日志、指标及查询统计插件 | 内置趋势、热力图、失败排行、按设备和域名联动查询、管理审计 |
+| 多用户接入 | 通过配置和插件设置规则 | 可选单管理员控制台，按专属链接识别用户，可停用用户、重置凭证或删除用户 |
+| 排查异常流量 | 日志、指标及查询统计插件 | 内置趋势、热力图、失败排行、按用户和域名联动查询、管理审计 |
 | 数据保留 | 按日志和插件配置管理 | 可单独关闭查询明细，网页调整明细与汇总保留期，默认 7 天和 30 天 |
 | 转发与缓存 | 并行转发与缓存插件 | 增加智能上游选择、分支负载调度、活跃缓存续期和 ECS 缓存 |
 | 规则维护 | 既有配置与匹配机制 | 增加参数展开、请求标签、IP 信息标记、热门域名记录 |
@@ -61,25 +61,25 @@ cp docs/console.yaml private.yaml
 ./mosdns start -c private.yaml
 ```
 
-打开 [本机控制台](http://127.0.0.1:9090/)，登录后选择「添加客户端」。把完整链接填入支持自定义 DoH 路径的设备，访问一个新域名，确认设备显示「已接入」。链接只展示一次，持有者即可使用。
+打开 [本机控制台](http://127.0.0.1:9090/)，登录后选择「添加用户」。输入用户名，将完整链接填入该用户各台设备的加密 DNS 设置。设备需支持自定义 DoH 路径。在任一设备上访问一个新域名，确认「用户管理」中该用户显示「已接入」。链接只展示一次，请妥善保存，不要跨用户共享。
 
 ### Docker 镜像
 
-[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 [GHCR](https://github.com/Flock-YT/mosdns-x/pkgs/container/mosdns-x) 提供相同的 Linux amd64、arm64 镜像。可直接下载候选版并检查版本。
+[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 [GHCR](https://github.com/Flock-YT/mosdns-x/pkgs/container/mosdns-x) 提供相同的 Linux amd64、arm64 镜像。可直接下载正式版并检查版本。
 
 ```sh
-docker pull flockyt/mosdns-x:v1.0.0-rc.1
-docker run --rm flockyt/mosdns-x:v1.0.0-rc.1 version
+docker pull flockyt/mosdns-x:v1.0.0
+docker run --rm flockyt/mosdns-x:v1.0.0 version
 ```
 
-也可使用 `ghcr.io/flock-yt/mosdns-x:v1.0.0-rc.1`。首个正式版发布后，`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
+也可使用 `ghcr.io/flock-yt/mosdns-x:v1.0.0`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
 
 ### Linux Docker Compose
 
 在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例在当前终端指定镜像。长期部署可把同一设置写入 `.env`。
 
 ```sh
-export MOSDNS_IMAGE=flockyt/mosdns-x:v1.0.0-rc.1
+export MOSDNS_IMAGE=flockyt/mosdns-x:v1.0.0
 docker compose pull mosdns
 docker compose run --rm --pull never mosdns admin-password -c config.yaml
 docker compose up -d --no-build --pull never

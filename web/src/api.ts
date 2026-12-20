@@ -1,8 +1,8 @@
 import { ref, shallowRef } from 'vue'
 
 export type Session = { csrf: string; publicURL: string }
-export type Client = { id: string; name: string; enabled: boolean; createdAt: number; lastSeen: number }
-export type Credential = { client: Client; url: string }
+export type User = { id: string; name: string; enabled: boolean; createdAt: number; lastSeen: number }
+export type Credential = { user: User; url: string }
 export type Settings = { logDays: number; statsDays: number; logEnabled: boolean }
 export type Audit = { time: number; action: string; detail: string }
 export type Row = { name: string; count: number }
@@ -13,13 +13,13 @@ export type Summary = {
   total: number; active: number; failed: number; rejected: number; malformed: number
   avgMs: number; p95Ms: number
   trend: Point[]
-  clients: Row[]; domains: Row[]; failures: Row[]; types: Row[]; rcodes: Row[]; protocols: Row[]
+  users: Row[]; domains: Row[]; failures: Row[]; types: Row[]; rcodes: Row[]; protocols: Row[]
   heatmap: { day: number; hour: number; count: number }[]
   caches: { name: string; queries: number; hits: number; lazyHits: number }[]
   storage: StorageHealth
 }
 export type LogItem = {
-  time: number; clientId: string; domain: string; type: string; rcode: string; protocol: string; latencyMs: number
+  time: number; userId: string; domain: string; type: string; rcode: string; protocol: string; latencyMs: number
 }
 export type LogPage = { items: LogItem[]; nextCursor: string; storage: StorageHealth }
 

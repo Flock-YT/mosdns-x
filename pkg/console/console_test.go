@@ -81,20 +81,20 @@ func login(t *testing.T, c *Console, password string) browser {
 	return b
 }
 
-func (b browser) issue(t *testing.T, path, body string) (client, string) {
+func (b browser) issue(t *testing.T, path, body string) (user, string) {
 	t.Helper()
 	w := b.send(t, "POST", path, body, 200)
 	var data struct {
-		Client client
-		URL    string
+		User user
+		URL  string
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &data))
 	token, ok := strings.CutPrefix(data.URL, testURL+"/")
 	require.True(t, ok)
 	require.Len(t, token, 43)
-	require.NotEmpty(t, data.Client.ID)
-	require.NotEqual(t, token, data.Client.ID)
-	return data.Client, token
+	require.NotEmpty(t, data.User.ID)
+	require.NotEqual(t, token, data.User.ID)
+	return data.User, token
 }
 
 func TestAccessLifecycle(t *testing.T) {
@@ -102,10 +102,10 @@ func TestAccessLifecycle(t *testing.T) {
 	b := login(t, c, testPassword)
 	_, ok := c.Authorize(randomToken())
 	require.False(t, ok)
-	first, tok := b.issue(t, "clients", `{"name":"  家中手机  "}`)
-	second, tok2 := b.issue(t, "clients", `{"name":"电脑"}`)
-	path := "clients/" + first.ID
-	require.Equal(t, "家中手机", first.Name)
+	first, tok := b.issue(t, "users", `{"name":"  张三  "}`)
+	second, tok2 := b.issue(t, "users", `{"name":"李四"}`)
+	path := "users/" + first.ID
+	require.Equal(t, "张三", first.Name)
 	require.NotEqual(t, first.ID, second.ID)
 	require.NotEqual(t, tok, tok2)
 	for _, bad := range []string{"", first.ID, tok + "=", tok[:42], randomToken(), tok + "/"} {
@@ -120,11 +120,11 @@ func TestAccessLifecycle(t *testing.T) {
 	}
 	check(tok, first.ID)
 	c.Seen(first.ID, tok)
-	b.send(t, "POST", "clients", `{"name":"电脑"}`, 409)
-	b.send(t, "POST", "clients", `{"name":"   "}`, 400)
-	b.send(t, "POST", "clients", `{"name":"new","enabled":false}`, 400)
-	b.send(t, "POST", "clients", `{"name":"new"}{}`, 400)
-	b.send(t, "PATCH", path, `{"name":"新手机"}`, 200)
+	b.send(t, "POST", "users", `{"name":"李四"}`, 409)
+	b.send(t, "POST", "users", `{"name":"   "}`, 400)
+	b.send(t, "POST", "users", `{"name":"new","enabled":false}`, 400)
+	b.send(t, "POST", "users", `{"name":"new"}{}`, 400)
+	b.send(t, "PATCH", path, `{"name":"小张"}`, 200)
 	b.send(t, "PATCH", path, `{"enabled":false}`, 200)
 	check(tok, "")
 	check(tok2, second.ID)
@@ -132,14 +132,14 @@ func TestAccessLifecycle(t *testing.T) {
 	check(tok, first.ID)
 	reset, next := b.issue(t, path+"/reset", "{}")
 	require.Equal(t, first.ID, reset.ID)
-	require.Equal(t, "新手机", reset.Name)
+	require.Equal(t, "小张", reset.Name)
 	require.Zero(t, reset.LastSeen)
 	c.Seen(first.ID, tok)
-	require.Zero(t, c.current.Load().client(c.current.Load().Clients[first.ID]).LastSeen)
+	require.Zero(t, c.current.Load().user(c.current.Load().Users[first.ID]).LastSeen)
 	check(tok, "")
 	check(next, first.ID)
 	c.Seen(first.ID, next)
-	for _, path := range []string{"clients", "audit", "settings", "session"} {
+	for _, path := range []string{"users", "audit", "settings", "session"} {
 		w := b.send(t, "GET", path, "", 200)
 		for _, secret := range []string{tok, tok2, next, testPassword, b.cookie.Value} {
 			require.NotContains(t, w.Body.String(), secret)
@@ -156,35 +156,35 @@ func TestAccessLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	defer c.Close()
 	b.handler = c
-	b.send(t, "GET", "clients", "", 401)
+	b.send(t, "GET", "users", "", 401)
 	b = login(t, c, "offline reset password")
 	check(tok, "")
 	check(next, first.ID)
-	require.Positive(t, c.current.Load().client(c.current.Load().Clients[first.ID]).LastSeen)
+	require.Positive(t, c.current.Load().user(c.current.Load().Users[first.ID]).LastSeen)
 	b.send(t, "DELETE", path, "", 200)
 	check(next, "")
 	check(tok2, second.ID)
-	newPhone, _ := b.issue(t, "clients", `{"name":"新手机"}`)
-	require.NotEqual(t, newPhone.ID, first.ID)
+	newUser, _ := b.issue(t, "users", `{"name":"小张"}`)
+	require.NotEqual(t, newUser.ID, first.ID)
 }
 
 func TestSessionProtection(t *testing.T) {
 	c, _ := setup(t)
 	defer c.Close()
 	anon := browser{handler: c, origin: localOrigin}
-	for _, path := range []string{"clients", "audit", "settings", "session", "summary", "logs"} {
+	for _, path := range []string{"users", "audit", "settings", "session", "summary", "logs"} {
 		anon.send(t, "GET", path, "", 401)
 	}
 	anon.send(t, "POST", "login", "{}", 403, func(r *http.Request) { r.Header.Del("Origin") })
 	anon.send(t, "POST", "login", "{}", 403, func(r *http.Request) { r.Header.Set("Origin", "http://127.0.0.1:9091") })
 	anon.send(t, "POST", "login", "{}", 415, func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") })
 	anon.send(t, "POST", "login", strings.Repeat("a", 8193), 400)
-	anon.send(t, "POST", "clients", "{}", 401)
+	anon.send(t, "POST", "users", "{}", 401)
 	a := login(t, c, testPassword)
 	b := login(t, c, testPassword)
 	a.send(t, "GET", "session", "", 200)
-	a.send(t, "POST", "clients", "{}", 403, func(r *http.Request) { r.Header.Set("X-CSRF-Token", b.csrf) })
-	a.send(t, "POST", "clients", "{}", 403, func(r *http.Request) { r.Header.Set("Origin", "https://wrong.test") })
+	a.send(t, "POST", "users", "{}", 403, func(r *http.Request) { r.Header.Set("X-CSRF-Token", b.csrf) })
+	a.send(t, "POST", "users", "{}", 403, func(r *http.Request) { r.Header.Set("Origin", "https://wrong.test") })
 	a.send(t, "POST", "password", `{"currentPassword":"incorrect","newPassword":"changed credential"}`, 400)
 	a.send(t, "POST", "password", `{"currentPassword":"test console password","newPassword":"changed credential"}`, 200)
 	for _, s := range []browser{a, b} {
@@ -240,14 +240,14 @@ func TestStoreClosedOrDamaged(t *testing.T) {
 	c, err := Open(dir, testURL)
 	require.NoError(t, err)
 	b := login(t, c, testPassword)
-	phone, token := b.issue(t, "clients", `{"name":"手机"}`)
+	alice, token := b.issue(t, "users", `{"name":"张三"}`)
 	// Simulate a transaction failure and verify that the old snapshot survives.
 	require.NoError(t, c.db.Close())
-	b.send(t, "PATCH", "clients/"+phone.ID, `{"enabled":false}`, 500)
-	b.send(t, "POST", "clients/"+phone.ID+"/reset", "{}", 500)
-	b.send(t, "POST", "clients", `{"name":"未保存的设备"}`, 500)
+	b.send(t, "PATCH", "users/"+alice.ID, `{"enabled":false}`, 500)
+	b.send(t, "POST", "users/"+alice.ID+"/reset", "{}", 500)
+	b.send(t, "POST", "users", `{"name":"未保存的用户"}`, 500)
 	b.send(t, "PUT", "settings", `{"logDays":12,"statsDays":30,"logEnabled":false}`, 500)
-	require.NotContains(t, b.send(t, "GET", "clients", "", 200).Body.String(), "未保存的设备")
+	require.NotContains(t, b.send(t, "GET", "users", "", 200).Body.String(), "未保存的用户")
 	require.JSONEq(t, `{"logDays":7,"statsDays":30,"logEnabled":true}`, b.send(t, "GET", "settings", "", 200).Body.String())
 	// Logging in to clear statistics must remain possible if the audit write fails.
 	b = login(t, c, testPassword)
@@ -275,11 +275,39 @@ func TestStoreClosedOrDamaged(t *testing.T) {
 	require.ErrorIs(t, err, errCorrupt)
 }
 
+func TestIncompatibleStoreIsNotReinitialized(t *testing.T) {
+	dir := t.TempDir()
+	db, created, err := openDB(dir, true)
+	require.NoError(t, err)
+	require.True(t, created)
+	require.NoError(t, db.Update(func(tx *bolt.Tx) error {
+		if _, err := tx.CreateBucket(auditBucket); err != nil {
+			return err
+		}
+		b, err := tx.CreateBucket(controlBucket)
+		if err != nil {
+			return err
+		}
+		return b.Put([]byte("v1"), []byte("previous record"))
+	}))
+	require.NoError(t, db.Close())
+
+	path := filepath.Join(dir, "console.db")
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+	_, err = Open(dir, testURL)
+	require.ErrorIs(t, err, errCorrupt)
+	require.ErrorIs(t, SetPassword(dir, []byte(testPassword)), errCorrupt)
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
 func TestConcurrentAuthorization(t *testing.T) {
 	c, _ := setup(t)
 	defer c.Close()
 	b := login(t, c, testPassword)
-	phone, token := b.issue(t, "clients", `{"name":"手机"}`)
+	alice, token := b.issue(t, "users", `{"name":"张三"}`)
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	defer func() { close(stop); wg.Wait() }()
@@ -299,7 +327,7 @@ func TestConcurrentAuthorization(t *testing.T) {
 	}
 	for i := range 12 {
 		enabled := i%2 == 0
-		b.send(t, "PATCH", "clients/"+phone.ID, fmt.Sprintf(`{"enabled":%t}`, enabled), 200)
+		b.send(t, "PATCH", "users/"+alice.ID, fmt.Sprintf(`{"enabled":%t}`, enabled), 200)
 		_, ok := c.Authorize(token)
 		require.Equal(t, enabled, ok)
 	}
@@ -317,11 +345,11 @@ func TestStatisticsEndpoints(t *testing.T) {
 	b.send(t, "GET", "logs?from=1&to=20&cursor=bad", "", 400)
 	start := time.Now().Truncate(time.Hour)
 	params := fmt.Sprintf("?from=%d&to=%d", start.Unix(), start.Add(time.Hour).Unix())
-	c.Stats().Record(dnsstats.Event{Time: start.Add(time.Second), ClientID: "client", Type: "A", RCode: "NOERROR", Domain: "example.test", Protocol: "DoH"})
+	c.Stats().Record(dnsstats.Event{Time: start.Add(time.Second), UserID: "user", Type: "A", RCode: "NOERROR", Domain: "example.test", Protocol: "DoH"})
 	settings := `{"logDays":1,"statsDays":60,"logEnabled":false,"confirm":true}`
 	b.send(t, "PUT", "settings", settings, 200)
-	c.Stats().Record(dnsstats.Event{Time: start.Add(2 * time.Second), ClientID: "client", Type: "A", RCode: "NOERROR", Domain: "example.test", Protocol: "DoH"})
-	summary := b.send(t, "GET", "summary"+params+"&domain=%3Dexample.test&clientId=client", "", 200)
+	c.Stats().Record(dnsstats.Event{Time: start.Add(2 * time.Second), UserID: "user", Type: "A", RCode: "NOERROR", Domain: "example.test", Protocol: "DoH"})
+	summary := b.send(t, "GET", "summary"+params+"&domain=%3Dexample.test&userId=user", "", 200)
 	var result struct{ Total int }
 	require.NoError(t, json.Unmarshal(summary.Body.Bytes(), &result))
 	require.Equal(t, 2, result.Total)
@@ -339,22 +367,22 @@ func TestStatisticsEndpoints(t *testing.T) {
 	require.JSONEq(t, `{"logDays":1,"statsDays":60,"logEnabled":false}`, b.send(t, "GET", "settings", "", 200).Body.String())
 }
 
-func TestCombinedClientPatchAudit(t *testing.T) {
+func TestCombinedUserPatchAudit(t *testing.T) {
 	c, _ := setup(t)
 	defer c.Close()
 	b := login(t, c, testPassword)
-	pc, token := b.issue(t, "clients", `{"name":"原电脑"}`)
+	bob, token := b.issue(t, "users", `{"name":"王五"}`)
 	for _, change := range []struct{ patch, from, to string }{
-		{`{"name":"客厅电脑","enabled":false}`, "原电脑", "客厅电脑"},
-		{`{"name":"办公电脑","enabled":true}`, "客厅电脑", "办公电脑"},
+		{`{"name":"小王","enabled":false}`, "王五", "小王"},
+		{`{"name":"老王","enabled":true}`, "小王", "老王"},
 	} {
-		b.send(t, "PATCH", "clients/"+pc.ID, change.patch, 200)
+		b.send(t, "PATCH", "users/"+bob.ID, change.patch, 200)
 		w := b.send(t, "GET", "audit", "", 200)
 		var data struct{ Entries []auditEntry }
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &data))
 		require.NotEmpty(t, data.Entries)
 		detail := data.Entries[0].Detail
-		for _, part := range []string{pc.ID, change.from, change.to, "停用", "启用"} {
+		for _, part := range []string{bob.ID, change.from, change.to, "停用", "启用"} {
 			require.Contains(t, detail, part)
 		}
 		require.NotContains(t, w.Body.String(), token)
@@ -367,7 +395,7 @@ func TestLogsIncludeWriteFailureEvenWhenEmpty(t *testing.T) {
 	b := login(t, c, testPassword)
 	require.NoError(t, os.Remove(filepath.Join(dir, "statistics", "logs")))
 	now := time.Now()
-	c.Stats().Record(dnsstats.Event{Time: now, ClientID: "client", Domain: "hidden.test", Type: "A", Protocol: "DoH", RCode: "NOERROR"})
+	c.Stats().Record(dnsstats.Event{Time: now, UserID: "user", Domain: "hidden.test", Type: "A", Protocol: "DoH", RCode: "NOERROR"})
 	for _, query := range []string{fmt.Sprintf("from=%d&to=%d", now.Unix()-1, now.Unix()+1), "from=1&to=2"} {
 		w := b.send(t, "GET", "logs?"+query, "", 200)
 		var page dnsstats.LogPage
