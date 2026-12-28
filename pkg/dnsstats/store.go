@@ -1,5 +1,5 @@
 // Package dnsstats records authorized external DNS queries and anonymous
-// rejection counters. It never needs a URL, token, source address or DNS packet.
+// rejection counters. Only query logs include client IPs, ECS and answer records.
 package dnsstats
 
 import (
@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,6 +19,7 @@ type Event struct {
 	UserID, Domain, Type, Protocol, RCode string
 	Latency                               time.Duration
 	Rejected, Malformed                   bool
+	Details                               *LogDetails
 }
 
 // Cache contains the increments from one cache instance over a sample period.
@@ -77,6 +79,7 @@ type Store struct {
 	closeErr    error
 	policy      sync.RWMutex // protects settings and excludes deletion while querying
 	opts        Settings
+	logEnabled  atomic.Bool // fast path for collecting per-request details
 	closed      bool
 	healthMu    sync.Mutex
 	health      Storage
@@ -107,10 +110,13 @@ func open(dir string, opts Settings, now func() time.Time) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.logEnabled.Store(opts.LogEnabled)
 	s.cleanup()
 	go s.run()
 	return s, nil
 }
+
+func (s *Store) LogEnabled() bool { return s.logEnabled.Load() }
 
 // Record returns without waiting for storage even under sustained overload.
 func (s *Store) Record(e Event) {
@@ -322,6 +328,7 @@ func (s *Store) apply(req request) error {
 			}
 		}
 		s.opts = *req.settings
+		s.logEnabled.Store(s.opts.LogEnabled)
 		// Once committed, the new cutoffs restrict reads even if physical
 		// deletion fails. Maintenance will retry and widening must pass the
 		// check above. Pausing logging does not change existing log retention.

@@ -94,6 +94,11 @@ func NewEntryHandler(opts EntryHandlerOpts) (*EntryHandler, error) {
 // If entry returns an error, a SERVFAIL response will be returned.
 // If entry returns without a response, a REFUSED response will be returned.
 func (h *EntryHandler) ServeDNS(ctx context.Context, req *dns.Msg, meta *query_context.RequestMeta) (*dns.Msg, error) {
+	return h.ServeDNSWithTrace(ctx, req, meta, nil)
+}
+
+// ServeDNSWithTrace optionally collects the response source for the console.
+func (h *EntryHandler) ServeDNSWithTrace(ctx context.Context, req *dns.Msg, meta *query_context.RequestMeta, trace *query_context.ResponseTrace) (*dns.Msg, error) {
 	// apply timeout to ctx
 	ddl := time.Now().Add(h.opts.QueryTimeout)
 	ctxDdl, ok := ctx.Deadline()
@@ -119,9 +124,17 @@ func (h *EntryHandler) ServeDNS(ctx context.Context, req *dns.Msg, meta *query_c
 
 	// exec entry
 	qCtx := query_context.NewContext(req, meta)
+	qCtx.Trace = trace
 	qCtx.SetQueryTimeout(h.opts.QueryTimeout)
 	err := h.opts.Entry.Exec(ctx, qCtx, nil)
 	respMsg := qCtx.R()
+	if trace != nil {
+		// A parallel sequence may have selected a different context.
+		*trace = *qCtx.Trace
+		if err != nil || respMsg == nil {
+			trace.CacheHit = false
+		}
+	}
 	if err != nil {
 		if !utils.IsErrorLogged(err) {
 			h.opts.Logger.Warn("entry returned an err", qCtx.InfoField(), zap.Error(err))

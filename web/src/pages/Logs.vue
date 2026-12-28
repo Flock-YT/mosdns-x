@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, CircleAlert, Search, FilterX, LoaderCircle }
 import { api, errorText, type LogPage, type LogItem } from '../api'
 import { users, selectedUser, selectedDomain, clearFilters, userMap, userName, go, queryString, refreshVersion, interval, failureLogs, page } from '../state'
 import { ms, stamp } from '../format'
+import LogDomain from '../components/LogDomain.vue'
 import Empty from '../components/Empty.vue'
 import StorageNotice from '../components/StorageNotice.vue'
 
@@ -84,10 +85,11 @@ onBeforeUnmount(()=>pending?.abort())
     <div v-else-if="loading" class="notice" role="status"><LoaderCircle class="spin"/>正在读取明细…</div>
     <Empty v-else-if="!details.length" title="没有匹配的查询明细" />
     <template v-else>
-      <div class="log headings"><span>时间 ↓</span><span>用户</span><span>域名</span><span>类型</span><span>协议</span><span>响应码</span><span>耗时</span></div>
+      <div class="log headings"><span>时间 ↓</span><span>用户</span><span>域名</span><span>请求IP</span><span>类型</span><span>协议</span><span>响应码</span><span>耗时</span></div>
       <div class="log" v-for="(row,i) in details" :key="i">
         <small>{{ stamp(row.time) }}</small><b class="wrap">{{ userName(row.userId) }}</b>
-        <button class="link wrap" title="分析域名" @click="inspect(row)">{{ row.domain }}</button>
+        <LogDomain class="log-domain" :row="row" @inspect="inspect(row)" />
+        <span class="client"><span>请求IP </span>{{ row.details?.clientIp || '—' }}</span>
         <span>{{ row.type }}</span><span>{{ row.protocol }}</span>
         <span class="badge" :class="{warn:row.rcode!=='NOERROR'}">{{ row.rcode }}</span>
         <span>{{ ms(row.latencyMs) }} ms</span>
@@ -106,15 +108,17 @@ onBeforeUnmount(()=>pending?.abort())
 form input {width:125px;flex:1 1 105px}
 form .domain {flex:2 1 160px}
 select {max-width:200px}
-.log {display:grid;grid-template-columns:94px minmax(86px,1fr) minmax(130px,2.1fr) 60px 52px 116px 80px;gap:11px;align-items:center;padding:13px 6px;font-size:13px;border-top:1px solid var(--line);overflow-wrap:anywhere}
-.log .link {justify-content:start;max-width:100%}
+.log {display:grid;grid-template-columns:94px minmax(68px,.8fr) minmax(145px,2.1fr) minmax(114px,1.15fr) 55px 48px 108px 80px;gap:10px;align-items:center;padding:13px 6px;font-size:13px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.client > span{display:none}
 .badge {justify-self:start}
 .log > :last-child{text-align:right}
 .headings {color:var(--dim);background:var(--bg);font-weight:550;border-radius:8px;border-top:0}
 .footer{margin-top:18px}
 @media(max-width:1100px){
  .log {display:flex;flex-wrap:wrap;gap:8px 14px}
- .log .link{order:-1;flex-basis:100%;font-size:15px}
+ .log-domain{order:-1;flex-basis:100%}
+ .client{order:-1;flex-basis:100%}
+ .client > span{display:inline;color:var(--dim)}
  .headings{display:none}
  .log small{margin-right:auto}
 }

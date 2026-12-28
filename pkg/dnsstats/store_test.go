@@ -424,3 +424,59 @@ func TestLiveQPS(t *testing.T) {
 		t.Fatalf("historical events contributed to live QPS: %v", got)
 	}
 }
+
+func TestLogDetailsMixedVersions(t *testing.T) {
+	dir := t.TempDir()
+	s := testStore(t, dir)
+	legacy := event(now.Add(-time.Second), "user", "mixed.example")
+	s.Record(legacy)
+	current := event(now, "user", legacy.Domain)
+	current.Details = &LogDetails{
+		ClientIP: "192.0.2.7", IncomingECS: "192.0.2.0/24",
+		Forwarded: true, UpstreamECS: "2001:db8::/48",
+		Answers: []Answer{{Name: "mixed.example.", Type: "AAAA", Value: "2001:db8::3", TTL: 23}},
+	}
+	s.Record(current)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = testStore(t, dir)
+	page, err := s.Logs(now.Add(-time.Minute), now.Add(time.Minute), "user", "=mixed.example", "a", "noerror", "", 1)
+	if err != nil || len(page.Items) != 1 || page.NextCursor == "" {
+		t.Fatal(page, err)
+	}
+	got := page.Items[0]
+	if got.LatencyMs != 1 || got.Details == nil || got.Details.ClientIP != current.Details.ClientIP ||
+		!got.Details.Forwarded || got.Details.UpstreamECS != current.Details.UpstreamECS ||
+		!slices.Equal(got.Details.Answers, current.Details.Answers) {
+		t.Fatalf("lost details: %+v", got.Details)
+	}
+	page, err = s.Logs(now.Add(-time.Minute), now.Add(time.Minute), "user", "=mixed.example", "a", "noerror", page.NextCursor, 1)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Details != nil || page.Items[0].LatencyMs != 1 {
+		t.Fatal(page, err)
+	}
+	if err := s.Clear("logs"); err != nil {
+		t.Fatal(err)
+	}
+	if len(logs(t, s)) != 0 || summary(t, s).Total != 2 {
+		t.Fatal("clear affected summary")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err = filepath.WalkDir(filepath.Join(dir, "stats"), func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		for _, private := range []string{current.Details.ClientIP, current.Details.IncomingECS, current.Details.UpstreamECS, current.Details.Answers[0].Value} {
+			if bytes.Contains(data, []byte(private)) {
+				t.Errorf("log details present in aggregate file %s", path)
+			}
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

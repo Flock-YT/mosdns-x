@@ -10,7 +10,7 @@
 ![运行概览，展示最近 24 小时查询趋势、峰值、用户与域名排行](docs/images/overview.png)
 
 <details>
-<summary>查看更多截图 · 流量分析、域名排行、用户管理</summary>
+<summary>查看更多截图 · 流量分析、域名排行、用户管理、查询日志</summary>
 
 所有截图均来自离线预览，使用模拟请求和示例域名。
 
@@ -19,6 +19,8 @@
 | [![流量分析](docs/images/analysis.png)](docs/images/analysis.png) | [![域名排行](docs/images/ranking.png)](docs/images/ranking.png) |
 
 ![用户的查询次数、最近访问时间、启用状态与凭证管理](docs/images/users.png)
+
+![查询日志中的请求 IP、缓存命中、CNAME 链、ECS 和各记录的 TTL](docs/images/logs.png)
 
 </details>
 
@@ -52,7 +54,7 @@ cd mosdns-x
 
 **仅试用普通 DNS** 时直接执行 `./mosdns start -c config.yaml`。包内默认配置只监听本机 `127.0.0.1:5533`，可在另一个终端运行 `dig @127.0.0.1 -p 5533 example.org` 验证。
 
-**使用 Web 控制台** 时请使用支持 `hash-password` 的构建。v1.1.0 及更早版本请参照对应版本的文档。新版不兼容旧控制台数据库，升级前请先[备份并准备空数据目录](docs/console.md#配置与升级)。
+**使用 Web 控制台** 时，从 v1.1.1 升级可沿用原配置和数据目录。从 v1.1.0 及更早版本升级需[备份并准备空数据目录](docs/console.md#配置与升级)。
 
 先准备域名、可信证书与私钥。复制示例，修改 `console.public_url`、证书路径、监听端口与上游。默认示例需要 `8443/TCP` 和 `8443/UDP`。
 
@@ -73,18 +75,18 @@ cp docs/console.yaml private.yaml
 [Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 [GHCR](https://github.com/Flock-YT/mosdns-x/pkgs/container/mosdns-x) 提供相同的 Linux amd64、arm64 镜像。可直接下载正式版并检查版本。
 
 ```sh
-docker pull flockyt/mosdns-x:v1.1.1
-docker run --rm flockyt/mosdns-x:v1.1.1 version
+docker pull flockyt/mosdns-x:v1.2.0
+docker run --rm flockyt/mosdns-x:v1.2.0 version
 ```
 
-也可使用 `ghcr.io/flock-yt/mosdns-x:v1.1.1`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
+也可使用 `ghcr.io/flock-yt/mosdns-x:v1.2.0`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
 
 ### Linux Docker Compose
 
-在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.1.1 镜像。
+在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.2.0 镜像。
 
 ```sh
-export MOSDNS_IMAGE=flockyt/mosdns-x:v1.1.1
+export MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.0
 docker compose pull mosdns
 docker compose run --rm --pull never mosdns hash-password
 # 将完整输出填入 runtime/config.yaml 的 console.password_hash

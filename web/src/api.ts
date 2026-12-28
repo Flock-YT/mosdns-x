@@ -18,7 +18,12 @@ export type Summary = {
   caches: { name: string; queries: number; hits: number; lazyHits: number }[]
   storage: StorageHealth
 }
+export type LogAnswer = { name: string; type: string; value: string; ttl: number }
 export type LogItem = {
+  details?: {
+    clientIp?: string; incomingEcs?: string; upstreamEcs?: string; forwarded?: boolean
+    cacheHit: boolean; answers?: LogAnswer[]
+  }
   time: number; userId: string; domain: string; type: string; rcode: string; protocol: string; latencyMs: number
 }
 export type LogPage = { items: LogItem[]; nextCursor: string; storage: StorageHealth }

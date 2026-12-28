@@ -224,6 +224,9 @@ func (c *cachePlugin) Exec(ctx context.Context, qCtx *query_context.Context, nex
 				c.hitTotal.Inc()
 				r.Id = q.Id
 				qCtx.SetResponse(r)
+				if qCtx.Trace != nil {
+					qCtx.Trace.CacheHit = true
+				}
 				if c.whenHit != nil {
 					return c.whenHit.Exec(ctx, qCtx, nil)
 				}

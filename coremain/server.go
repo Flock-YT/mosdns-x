@@ -228,7 +228,7 @@ func (m *Mosdns) startServerListener(cfg *ServerListenerConfig, dnsHandler D.Han
 
 type lifecycleHandler struct {
 	m       *Mosdns
-	handler D.Handler
+	handler *D.EntryHandler
 }
 
 func (h lifecycleHandler) ServeDNS(ctx context.Context, msg *dns.Msg, meta *query_context.RequestMeta) (*dns.Msg, error) {
@@ -255,7 +255,16 @@ func (h lifecycleHandler) ServeDNS(ctx context.Context, msg *dns.Msg, meta *quer
 	if meta.GetProtocol() == query_context.ProtocolH3 {
 		e.Protocol = "DoH3"
 	}
-	response, err := h.handler.ServeDNS(ctx, msg, meta)
+	stats := h.m.console.Stats()
+	var trace *query_context.ResponseTrace
+	if stats.LogEnabled() {
+		trace = new(query_context.ResponseTrace)
+		e.Details = &dnsstats.LogDetails{IncomingECS: dnsutils.ECSPrefix(msg)}
+		if ip := meta.GetClientAddr(); ip.IsValid() {
+			e.Details.ClientIP = ip.WithZone("").String()
+		}
+	}
+	response, err := h.handler.ServeDNSWithTrace(ctx, msg, meta, trace)
 	e.Latency = time.Since(e.Time)
 	if err != nil || response == nil {
 		e.RCode = "SERVFAIL"
@@ -265,6 +274,40 @@ func (h lifecycleHandler) ServeDNS(ctx context.Context, msg *dns.Msg, meta *quer
 			e.RCode = fmt.Sprintf("RCODE%d", response.Rcode)
 		}
 	}
-	h.m.console.Stats().Record(e)
+	if trace != nil {
+		e.Details.CacheHit = trace.CacheHit
+		e.Details.Forwarded = trace.Forwarded
+		e.Details.UpstreamECS = trace.UpstreamECS
+		if err == nil && response != nil {
+			e.Details.Answers = logAnswers(response.Answer)
+		}
+	}
+	stats.Record(e)
 	return response, err
+}
+
+// Snapshot the final answer section, including TTL changes made after a cache
+// lookup. Do not retain DNS messages in the asynchronous statistics queue.
+func logAnswers(records []dns.RR) []dnsstats.Answer {
+	answers := make([]dnsstats.Answer, 0, len(records))
+	for _, rr := range records {
+		h := rr.Header()
+		a := dnsstats.Answer{Name: h.Name, Type: dnsutils.QtypeToString(h.Rrtype), TTL: h.Ttl}
+		switch r := rr.(type) {
+		case *dns.CNAME:
+			a.Value = r.Target
+		case *dns.A:
+			a.Value = r.A.String()
+		case *dns.AAAA:
+			a.Value = r.AAAA.String()
+		default:
+			// Bound large TXT and DNSSEC payloads while keeping each record's TTL.
+			a.Value = strings.TrimPrefix(rr.String(), h.String())
+			if len(a.Value) > 1024 {
+				a.Value = strings.Clone(a.Value[:1024]) + "…"
+			}
+		}
+		answers = append(answers, a)
+	}
+	return answers
 }

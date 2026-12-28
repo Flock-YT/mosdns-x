@@ -88,3 +88,29 @@ func Test_ParallelNode(t *testing.T) {
 		})
 	}
 }
+
+func TestParallelResponseTrace(t *testing.T) {
+	q := query_context.NewContext(new(dns.Msg), nil)
+	q.Trace = new(query_context.ResponseTrace)
+	winner, other := q.Copy(), q.Copy()
+	winner.SetResponse(new(dns.Msg))
+	winner.Trace.CacheHit = true
+	other.Trace.Forwarded = true
+	other.Trace.UpstreamECS = "192.0.2.0/24"
+	if q.Trace.CacheHit || q.Trace.Forwarded || q.CopyForReplay().Trace != nil {
+		t.Fatal("branch and replay traces must be independent")
+	}
+	results := make(chan *parallelECSResult, 2)
+	results <- &parallelECSResult{qCtx: other, err: errors.New("no response")}
+	results <- &parallelECSResult{qCtx: winner}
+	if err := asyncWait(context.Background(), q, zap.NewNop(), results, 2); err != nil {
+		t.Fatal(err)
+	}
+	if q.R() != winner.R() || !q.Trace.CacheHit || q.Trace.Forwarded || q.Trace.UpstreamECS != "" {
+		t.Fatalf("wrong branch trace: %+v", q.Trace)
+	}
+	q.SetResponse(new(dns.Msg))
+	if q.Trace.CacheHit {
+		t.Fatal("replacement response inherited cache hit")
+	}
+}

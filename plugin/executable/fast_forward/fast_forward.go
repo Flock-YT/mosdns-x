@@ -32,6 +32,7 @@ import (
 
 	"github.com/pmkol/mosdns-x/coremain"
 	"github.com/pmkol/mosdns-x/pkg/bundled_upstream"
+	"github.com/pmkol/mosdns-x/pkg/dnsutils"
 	"github.com/pmkol/mosdns-x/pkg/executable_seq"
 	"github.com/pmkol/mosdns-x/pkg/query_context"
 	"github.com/pmkol/mosdns-x/pkg/upstream"
@@ -196,6 +197,10 @@ func (f *fastForward) Exec(ctx context.Context, qCtx *query_context.Context, nex
 }
 
 func (f *fastForward) exec(ctx context.Context, qCtx *query_context.Context) (err error) {
+	if qCtx.Trace != nil && ctx.Err() == nil {
+		qCtx.Trace.Forwarded = true
+		qCtx.Trace.UpstreamECS = dnsutils.ECSPrefix(qCtx.Q())
+	}
 	var r *dns.Msg
 	if f.smart != nil {
 		r, err = f.exchangeSmart(ctx, qCtx)

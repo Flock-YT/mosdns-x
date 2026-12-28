@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"os"
 	"slices"
@@ -14,14 +15,31 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
+type Answer struct {
+	Name  string `json:"name"`
+	Type  string `json:"type"`
+	Value string `json:"value"`
+	TTL   uint32 `json:"ttl"`
+}
+
+type LogDetails struct {
+	ClientIP    string   `json:"clientIp,omitempty"`
+	IncomingECS string   `json:"incomingEcs,omitempty"`
+	UpstreamECS string   `json:"upstreamEcs,omitempty"`
+	Forwarded   bool     `json:"forwarded,omitempty"`
+	CacheHit    bool     `json:"cacheHit"`
+	Answers     []Answer `json:"answers,omitempty"`
+}
+
 type LogItem struct {
-	Time      int64   `json:"time"`
-	UserID    string  `json:"userId"`
-	Domain    string  `json:"domain"`
-	Type      string  `json:"type"`
-	RCode     string  `json:"rcode"`
-	Protocol  string  `json:"protocol"`
-	LatencyMs float64 `json:"latencyMs"`
+	Details   *LogDetails `json:"details,omitempty"`
+	Time      int64       `json:"time"`
+	UserID    string      `json:"userId"`
+	Domain    string      `json:"domain"`
+	Type      string      `json:"type"`
+	RCode     string      `json:"rcode"`
+	Protocol  string      `json:"protocol"`
+	LatencyMs float64     `json:"latencyMs"`
 }
 
 type LogPage struct {
@@ -36,6 +54,11 @@ var ErrInvalidCursor = errors.New("invalid DNS log cursor")
 // keeps records unique even for simultaneous queries or a clock adjustment.
 const logKeySize = 8 + 4 + 8
 
+// Latencies are non-negative int64s. Use the unused high bit to mark a
+// length-prefixed details block before the original dimensions. This keeps
+// older rows readable and lets filtering skip JSON decoding entirely.
+const hasDetails uint64 = 1 << 63
+
 func writeLogs(b *bolt.Bucket, number uint32, events []record) error {
 	b.FillPercent = .9
 	for _, r := range events {
@@ -46,6 +69,15 @@ func writeLogs(b *bolt.Bucket, number uint32, events []record) error {
 		k := binary.BigEndian.AppendUint32(stamp(r.Time), number)
 		k = binary.BigEndian.AppendUint64(k, id)
 		v := binary.BigEndian.AppendUint64(nil, uint64(r.Latency))
+		if r.Details != nil {
+			data, err := json.Marshal(r.Details)
+			if err != nil {
+				return err
+			}
+			binary.BigEndian.PutUint64(v, uint64(r.Latency)|hasDetails)
+			v = binary.BigEndian.AppendUint32(v, uint32(len(data)))
+			v = append(v, data...)
+		}
 		v = append(v, dimensions(r.Event)...)
 		if err := b.Put(k, v); err != nil {
 			return err
@@ -162,7 +194,22 @@ func (s *Store) LogsContext(ctx context.Context, from, to time.Time, userID, dom
 				if len(k) != logKeySize || len(v) < 8 {
 					return errCorrupt
 				}
-				e, err := readDimensions(v[8:])
+				latency := binary.BigEndian.Uint64(v)
+				row := v[8:]
+				var details []byte
+				if latency&hasDetails != 0 {
+					if len(row) < 4 {
+						return errCorrupt
+					}
+					size := binary.BigEndian.Uint32(row)
+					row = row[4:]
+					if uint64(size) > uint64(len(row)) {
+						return errCorrupt
+					}
+					details, row = row[:size], row[size:]
+					latency &^= hasDetails
+				}
+				e, err := readDimensions(row)
 				if err != nil {
 					return err
 				}
@@ -173,7 +220,13 @@ func (s *Store) LogsContext(ctx context.Context, from, to time.Time, userID, dom
 					Time:   int64(binary.BigEndian.Uint64(k)) / int64(time.Second),
 					UserID: string(e.user), Domain: string(e.domain), Type: string(e.qtype),
 					RCode: string(e.rcode), Protocol: string(e.protocol),
-					LatencyMs: float64(binary.BigEndian.Uint64(v)) / float64(time.Millisecond),
+					LatencyMs: float64(latency) / float64(time.Millisecond),
+				}
+				if details != nil {
+					item.Details = new(LogDetails)
+					if err := json.Unmarshal(details, item.Details); err != nil {
+						return errCorrupt
+					}
 				}
 				entries = append(entries, logEntry{[logKeySize]byte(k), item})
 				n++

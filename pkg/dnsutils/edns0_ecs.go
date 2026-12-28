@@ -21,9 +21,37 @@ package dnsutils
 
 import (
 	"net"
+	"net/netip"
 
 	"github.com/miekg/dns"
 )
+
+// ECSPrefix returns only the network bits that go on the wire. ECS plugins
+// may supply an unmasked address and the decoder may use 16 bytes for IPv4.
+func ECSPrefix(m *dns.Msg) string {
+	e := GetMsgECS(m)
+	if e == nil {
+		return ""
+	}
+	if e.Family == 0 && e.SourceNetmask == 0 {
+		return "0/0"
+	}
+	addr, ok := netip.AddrFromSlice(e.Address)
+	if !ok {
+		return ""
+	}
+	if e.Family == 1 {
+		addr = addr.Unmap()
+	}
+	if !(e.Family == 1 && addr.Is4() || e.Family == 2 && addr.Is6()) {
+		return ""
+	}
+	prefix, err := addr.Prefix(int(e.SourceNetmask))
+	if err != nil {
+		return ""
+	}
+	return prefix.String()
+}
 
 func GetMsgECS(m *dns.Msg) (e *dns.EDNS0_SUBNET) {
 	opt := m.IsEdns0()

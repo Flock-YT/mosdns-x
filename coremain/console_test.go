@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pmkol/mosdns-x/pkg/dnsstats"
+	"github.com/pmkol/mosdns-x/pkg/dnsutils"
 	"github.com/pmkol/mosdns-x/pkg/executable_seq"
 	"github.com/pmkol/mosdns-x/pkg/query_context"
 	"github.com/pmkol/mosdns-x/pkg/utils"
@@ -112,6 +113,13 @@ func (r *integrationResolver) Exec(_ context.Context, q *query_context.Context, 
 	msg := new(dns.Msg).SetReply(q.Q())
 	if q.Q().Question[0].Name == "error.example." {
 		msg.Rcode = dns.RcodeServerFailure
+	}
+	if q.Q().Question[0].Name == "docs.example." {
+		dnsutils.RemoveMsgECS(q.Q())
+		msg.Answer = []dns.RR{
+			&dns.CNAME{Hdr: dns.RR_Header{Name: "docs.example.", Class: dns.ClassINET, Rrtype: dns.TypeCNAME, Ttl: 300}, Target: "edge.example."},
+			&dns.A{Hdr: dns.RR_Header{Name: "edge.example.", Class: dns.ClassINET, Rrtype: dns.TypeA, Ttl: 0}, A: net.IPv4(192, 0, 2, 1)},
+		}
 	}
 	q.Q().Question[0].Name = "rewrite.example."
 	q.SetResponse(msg)
@@ -213,6 +221,10 @@ func TestConsoleDoH(t *testing.T) {
 	query := func(client *http.Client, uri, name, method string, want int) bool {
 		t.Helper()
 		q := new(dns.Msg).SetQuestion(name, dns.TypeA)
+		if name == "docs.example." {
+			q.SetEdns0(1232, false)
+			dnsutils.AddECS(q.IsEdns0(), dnsutils.NewEDNS0Subnet(net.ParseIP("2001:db8:2:ff::42"), 56, true), true)
+		}
 		wire, e := q.Pack()
 		require.NoError(t, e)
 		switch name {
@@ -306,6 +318,16 @@ func TestConsoleDoH(t *testing.T) {
 	require.Len(t, logs.Items, 5)
 	for _, item := range logs.Items {
 		require.Equal(t, alice.User.ID, item.UserID)
+		require.NotNil(t, item.Details)
+		require.Equal(t, "127.0.0.1", item.Details.ClientIP)
+		if item.Domain == "docs.example" {
+			require.Equal(t, "2001:db8:2::/56", item.Details.IncomingECS)
+			require.False(t, item.Details.Forwarded)
+			require.Equal(t, []dnsstats.Answer{
+				{Name: "docs.example.", Type: "CNAME", Value: "edge.example.", TTL: 300},
+				{Name: "edge.example.", Type: "A", Value: "192.0.2.1", TTL: 0},
+			}, item.Details.Answers)
+		}
 	}
 	rawLogs, err := os.ReadFile(cfg.Log.File)
 	require.NoError(t, err)

@@ -98,6 +98,14 @@ func (m *RequestMeta) GetServerName() string {
 	return m.serverName
 }
 
+// ResponseTrace follows the selected response, independently of speculative
+// branches and background cache refreshes. Only enabled for query logging.
+type ResponseTrace struct {
+	Forwarded   bool
+	UpstreamECS string
+	CacheHit    bool
+}
+
 // Context is a query context that pass through plugins
 // A Context will always have a non-nil Q.
 // Context MUST be created using NewContext.
@@ -113,6 +121,7 @@ type Context struct {
 	replay        bool
 	queryTimeout  time.Duration
 
+	Trace *ResponseTrace
 	r     *dns.Msg
 	marks map[uint]struct{}
 }
@@ -194,6 +203,15 @@ func (ctx *Context) R() *dns.Msg {
 // shouldn't modify or read r after the call.
 func (ctx *Context) SetResponse(r *dns.Msg) {
 	ctx.r = r
+	if ctx.Trace != nil {
+		ctx.Trace.CacheHit = false
+	}
+}
+
+// AdoptResponse takes the winning branch's response without replacing the query.
+func (ctx *Context) AdoptResponse(branch *Context) {
+	ctx.r = branch.r
+	ctx.Trace = branch.Trace
 }
 
 // Id returns the Context id.
@@ -282,6 +300,11 @@ func (ctx *Context) CopyTo(d *Context) *Context {
 	d.requestTag = ctx.requestTag
 	d.replay = ctx.replay
 	d.queryTimeout = ctx.queryTimeout
+	d.Trace = nil
+	if ctx.Trace != nil {
+		trace := *ctx.Trace
+		d.Trace = &trace
+	}
 
 	if r := ctx.r; r != nil {
 		d.r = r.Copy()

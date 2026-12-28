@@ -53,6 +53,25 @@ for (let m=0;m<7*1440;m++){
     })
   }
 }
+function withDetails(row) {
+  const { domain, type, rcode, time } = row
+  const cacheHit = row.latencyMs < 2 && rcode === 'NOERROR'
+  const details = {
+    clientIp: time % 3 ? '192.0.2.17' : '2001:db8:21::4',
+    incomingEcs: '192.0.2.0/24', upstreamEcs: cacheHit ? '' : '198.51.100.0/24',
+    forwarded: !cacheHit, cacheHit,
+  }
+  if (rcode === 'NOERROR') {
+    const name = 'edge.example.net.'
+    details.answers = type === 'A' || type === 'AAAA' ? [
+      { name: domain, type: 'CNAME', value: 'global.example.net.', ttl: 300 },
+      { name: 'global.example.net.', type: 'CNAME', value: name, ttl: 120 },
+      { name, type, value: type === 'A' ? '203.0.113.12' : '2001:db8::12', ttl: 58 },
+      { name, type, value: type === 'A' ? '203.0.113.24' : '2001:db8::24', ttl: 58 },
+    ] : [{ name: domain, type, value: type === 'MX' ? '10 mail.example.com.' : '1 . alpn="h2,h3"', ttl: 300 }]
+  }
+  return { ...row, details }
+}
 function query(params, logs) {
   const from=+params.get('from'), to=+params.get('to')
   const user=params.get('userId'), domain=params.get('domain')?.toLowerCase()
@@ -64,7 +83,7 @@ function query(params, logs) {
     (!domain || (domain.startsWith('=') ? e.domain===domain.slice(1) : e.domain.includes(domain))))
   if(logs) {
     const i=Number(params.get('cursor'))||0
-    return {items:rows.slice(i,i+50), nextCursor:i+50<rows.length?String(i+50):'', storage}
+    return {items:rows.slice(i,i+50).map(withDetails), nextCursor:i+50<rows.length?String(i+50):'', storage}
   }
   const len=to-from
   const step=len<=7200?60:len<=day?600:len<=7*day?3600:len<=31*day?21600:Math.ceil(len/(180*day))*day
