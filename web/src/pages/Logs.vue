@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import { ChevronLeft, ChevronRight, CircleAlert, Search, FilterX, LoaderCircle } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, CircleAlert, Search, FilterX, LoaderCircle, Trash2 } from '@lucide/vue'
 import { api, errorText, type LogPage, type LogItem } from '../api'
 import { users, selectedUser, selectedDomain, clearFilters, userMap, userName, go, queryString, refreshVersion, interval, failureLogs, page } from '../state'
 import { ms, stamp } from '../format'
 import LogDomain from '../components/LogDomain.vue'
 import Empty from '../components/Empty.vue'
 import StorageNotice from '../components/StorageNotice.vue'
+import ClearDataDialog from '../components/ClearDataDialog.vue'
 
 const domain = ref('')
 const type = ref('')
@@ -17,6 +18,7 @@ const cursor = ref('')
 const pages = ref([''])
 const error = ref('')
 const loading = ref(false)
+const confirmClear = ref(false)
 const filterKey = computed(()=>[interval.value.from, interval.value.to, selectedUser.value,selectedDomain.value,refreshVersion.value])
 let pending:AbortController | undefined
 let filters={domain:'',type:'',rcode:code.value}
@@ -80,6 +82,7 @@ onBeforeUnmount(()=>pending?.abort())
       <input v-model="code" type="search" aria-label="响应码" placeholder="响应码" list="rcodes" maxlength="24" />
       <datalist id="rcodes"><option v-for="t in ['NOERROR','NXDOMAIN','SERVFAIL','REFUSED','FORMERR']" :key="t">{{ t }}</option></datalist>
       <button class="btn primary"><Search/>查询</button><button class="icon-btn" type="button" aria-label="重置条件" title="重置条件" @click="reset"><FilterX/></button>
+      <button type="button" class="btn red-text push" @click="confirmClear=true"><Trash2/>清除全部查询日志</button>
     </form>
     <div v-if="error" class="notice danger" role="alert"><CircleAlert/>{{ error }}</div>
     <div v-else-if="loading" class="notice" role="status"><LoaderCircle class="spin"/>正在读取明细…</div>
@@ -103,6 +106,7 @@ onBeforeUnmount(()=>pending?.abort())
       </div>
     </template>
   </section>
+  <ClearDataDialog v-if="confirmClear" target="logs" @close="confirmClear=false" />
 </template>
 <style scoped>
 form input {width:125px;flex:1 1 105px}

@@ -1,4 +1,17 @@
-import type { LogAnswer } from './api'
+import type { LogAnswer, LogItem } from './api'
+
+// The resolver supplies network prefixes, or 0/0 for an unspecified family.
+function ecsRow(label: string, value: string) {
+  const family = value.includes(':') ? 'IPv6' : value.includes('.') ? 'IPv4' : ''
+  return { label, family, value }
+}
+
+export function logEcsRows(details: NonNullable<LogItem['details']>) {
+  const rows = []
+  if (details.incomingEcs) rows.push(ecsRow('传入 ECS', details.incomingEcs))
+  rows.push(ecsRow('转发到上游的 ECS', details.upstreamEcs || (details.forwarded ? '未携带' : '未转发')))
+  return rows
+}
 
 const key = (name: string) => name.toLowerCase().replace(/\.$/, '')
 

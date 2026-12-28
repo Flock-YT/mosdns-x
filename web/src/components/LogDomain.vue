@@ -2,7 +2,7 @@
 import { computed, ref, useId, watch } from 'vue'
 import { CircleHelp, CornerDownRight } from '@lucide/vue'
 import type { LogItem } from '../api'
-import { groupAnswers } from '../logAnswers'
+import { groupAnswers, logEcsRows } from '../logAnswers'
 
 const props = defineProps<{ row: LogItem }>()
 defineEmits<{ inspect: [] }>()
@@ -65,8 +65,10 @@ watch(open, (visible, _, cleanup) => {
         </div>
         <template v-if="row.details">
           <div class="ecs">
-            <span>传入 ECS</span><code>{{ row.details.incomingEcs || '未携带' }}</code>
-            <span>上游 ECS</span><code>{{ row.details.upstreamEcs || (row.details.forwarded ? '未携带' : '未转发') }}</code>
+            <template v-for="rowEcs in logEcsRows(row.details)" :key="rowEcs.label">
+              <span>{{ rowEcs.label }}</span>
+              <code><small v-if="rowEcs.family">{{ rowEcs.family }}</small>{{ rowEcs.value }}</code>
+            </template>
           </div>
           <section v-if="records.chain.length">
             <b>CNAME 解析链</b>
@@ -109,8 +111,13 @@ watch(open, (visible, _, cleanup) => {
   box-shadow:0 10px 36px #0b1b4130,0 2px 6px #0b1b4110;font-size:13px;overflow-wrap:anywhere;
 }
 .split {font-size:14px;margin-bottom:10px}
-.ecs {display:grid;grid-template-columns:auto 1fr;gap:5px 18px}
+.ecs {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 14px}
 .ecs span {color:var(--dim)}
+.ecs small {display:inline-block;margin-right:6px;padding:0 5px;border-radius:4px;background:var(--wash);color:var(--blue);font-size:11px}
+@media(max-width:420px){
+  .ecs {grid-template-columns:minmax(0,1fr);gap:2px}
+  .ecs code + span {margin-top:6px}
+}
 section {display:grid;gap:6px;border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
 .record {display:grid;grid-template-columns:auto 1fr auto;align-items:baseline;gap:8px}
 .record > :first-child {color:var(--blue);font-size:12px;font-weight:600}

@@ -2,9 +2,10 @@
 import { ref, computed, watch } from 'vue'
 import { Check, CircleAlert, Database, Link2, Trash2, CalendarClock, HardDrive, LockKeyhole } from '@lucide/vue'
 import { api, session, errorText, type Settings } from '../api'
-import { settings, summary, notify, refresh } from '../state'
+import { settings, summary, notify } from '../state'
 import { size } from '../format'
 import DialogBox from '../components/DialogBox.vue'
+import ClearDataDialog, { clearLabels, type ClearTarget } from '../components/ClearDataDialog.vue'
 
 function listenerLabel(service: string, network: string) {
   if (service === 'panel') return 'Web 面板'
@@ -13,9 +14,9 @@ function listenerLabel(service: string, network: string) {
 
 const storage = computed(()=>summary.value?.storage)
 const draft = ref<Settings>({...settings.value!})
-const clearLabels = {logs:'查询明细', stats:'汇总统计', all:'查询明细和汇总统计'}
-const target = ref<keyof typeof clearLabels>('logs')
-const confirmAction = ref<'save'|'clear'>()
+const target = ref<ClearTarget>('logs')
+const clearTarget = ref<ClearTarget>()
+const confirmSave = ref(false)
 const error = ref('')
 const busy = ref(false)
 const changed = computed(()=>draft.value.logDays!==settings.value!.logDays || draft.value.statsDays!==settings.value!.statsDays || draft.value.logEnabled!==settings.value!.logEnabled)
@@ -28,26 +29,20 @@ const loss = computed(()=>{
 watch(settings,(s,prev)=>{
   if (s && (!prev || (draft.value.logDays === prev.logDays && draft.value.statsDays === prev.statsDays && draft.value.logEnabled === prev.logEnabled))) draft.value = {...s}
 })
-function ask(action:'save'|'clear'){
+function askSave(){
   error.value=''
-  confirmAction.value=action
+  confirmSave.value=true
 }
 async function submit(){
   if(busy.value)return
   busy.value=true
   error.value=''
   try{
-    if(confirmAction.value==='clear'){
-      await api('clear','POST',{target:target.value,confirm:true})
-      notify('已清理'+clearLabels[target.value]+'。')
-      refresh()
-    }else{
-      const data=await api<Settings>('settings','PUT',{...draft.value,confirm:confirmAction.value==='save'})
-      settings.value=data
-      draft.value={...data}
-      notify('数据保留设置已保存。')
-    }
-    confirmAction.value=undefined
+    const data=await api<Settings>('settings','PUT',{...draft.value,confirm:confirmSave.value})
+    settings.value=data
+    draft.value={...data}
+    notify('数据保留设置已保存。')
+    confirmSave.value=false
   }catch(e){error.value=errorText(e)}
   finally{busy.value=false}
 }
@@ -55,13 +50,13 @@ async function submit(){
 <template>
   <div class="grid two">
     <div class="stack">
-      <form class="panel stack" @submit.prevent="loss ? ask('save') : submit()">
+      <form class="panel stack" @submit.prevent="loss ? askSave() : submit()">
         <div class="row"><span class="tile"><CalendarClock/></span><h2>数据保留</h2></div>
         <div class="split">
           <b>记录查询明细</b>
           <button type="button" role="switch" aria-label="记录查询明细" :aria-checked="draft.logEnabled" @click="draft.logEnabled=!draft.logEnabled"><i/></button>
         </div>
-        <small v-if="draft.logEnabled">明细包含请求 IP、传入和上游 ECS、应答记录及缓存命中状态。</small>
+        <small v-if="draft.logEnabled">明细包含请求 IP、传入 ECS、转发到上游的 ECS、应答记录及缓存命中状态。</small>
         <div v-else class="notice">已有明细保留至到期，汇总统计继续更新。</div>
         <div>
           <label for="detail-days">查询明细保留天数</label>
@@ -74,10 +69,16 @@ async function submit(){
           <small>1 到 3650 天</small>
         </div>
         <div v-if="loss" class="notice warn"><CircleAlert/>将清理 {{ loss }}。</div>
-        <div v-if="error&&!confirmAction" class="notice danger" role="alert">{{ error }}</div>
-        <div class="actions">
-          <button type="button" class="btn" v-if="changed" @click="draft={...settings!};error=''">取消</button>
-          <button class="btn primary" :disabled="!changed||busy"><Check/>保存设置</button>
+        <div v-if="error&&!confirmSave" class="notice danger" role="alert">{{ error }}</div>
+        <div class="split">
+          <div class="cluster clear-actions">
+            <button type="button" class="btn red-text" :disabled="busy" @click="clearTarget='logs'"><Trash2/>清除查询明细</button>
+            <button type="button" class="btn red-text" :disabled="busy" @click="clearTarget='stats'"><Trash2/>清除汇总统计</button>
+          </div>
+          <div class="actions push">
+            <button type="button" class="btn" v-if="changed" @click="draft={...settings!};error=''">取消</button>
+            <button class="btn primary" :disabled="!changed||busy"><Check/>保存设置</button>
+          </div>
         </div>
       </form>
       <section class="panel stack">
@@ -114,22 +115,20 @@ async function submit(){
           <select v-model="target" aria-label="清理范围" class="grow">
             <option v-for="(label,value) in clearLabels" :key="value" :value="value">{{ label }}</option>
           </select>
-          <button class="btn" :disabled="busy" @click="ask('clear')"><Trash2/>清理数据</button>
+          <button class="btn" :disabled="busy" @click="clearTarget=target"><Trash2/>清理数据</button>
         </div>
       </section>
     </div>
-    <DialogBox v-if="confirmAction" :busy="busy" title="确认清理数据" @close="confirmAction=undefined;error=''">
+    <ClearDataDialog v-if="clearTarget" :target="clearTarget" @close="clearTarget=undefined" />
+    <DialogBox v-if="confirmSave" :busy="busy" title="确认保存并清理" @close="confirmSave=false;error=''">
       <div class="stack">
         <div class="notice warn"><Database/>
-          <span v-if="confirmAction==='save'">新期限生效后将删除 {{ loss }}。清理后无法恢复。</span>
-          <span v-else>将清除所有用户的{{ clearLabels[target] }}，包括今天的数据。此操作无法撤销。</span>
+          <span>新期限生效后将删除 {{ loss }}。清理后无法恢复。</span>
         </div>
         <div v-if="error" class="notice danger" role="alert">{{ error }}</div>
         <div class="actions">
-          <button class="btn" :disabled="busy" @click="confirmAction=undefined;error=''">取消</button>
-          <button class="btn danger" :disabled="busy" @click="submit">
-            {{ confirmAction==='save'?'确认保存并清理':'确认清理' }}
-          </button>
+          <button class="btn" :disabled="busy" @click="confirmSave=false;error=''">取消</button>
+          <button class="btn danger" :disabled="busy" @click="submit">确认保存并清理</button>
         </div>
       </div>
     </DialogBox>
@@ -137,6 +136,7 @@ async function submit(){
 </template>
 <style scoped>
 .grid {align-items:start}
+.clear-actions .btn {padding-inline:10px;gap:5px}
 .listeners > div {padding:10px 0}
 .listeners > div + div {border-top:1px solid var(--line)}
 .listeners > div:first-child {padding-top:0}

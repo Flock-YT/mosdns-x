@@ -381,6 +381,8 @@ func TestConsoleDoH(t *testing.T) {
 				{Name: "docs.example.", Type: "CNAME", Value: "edge.example.", TTL: 300},
 				{Name: "edge.example.", Type: "A", Value: "192.0.2.1", TTL: 0},
 			}, item.Details.Answers)
+		} else {
+			require.Empty(t, item.Details.IncomingECS)
 		}
 	}
 	require.ElementsMatch(t, []string{"DoH2", "DoH2", "DoH2", "DoH3", "DoH3"}, protocols)

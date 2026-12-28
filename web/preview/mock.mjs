@@ -61,9 +61,12 @@ for (let m=0;m<7*1440;m++){
 function withDetails(row) {
   const { domain, type, rcode, time } = row
   const cacheHit = row.latencyMs < 2 && rcode === 'NOERROR'
+  const ipv6 = time % 3 === 0
+  const supplied = time % 2 === 0
   const details = {
-    clientIp: time % 3 ? '192.0.2.17' : '2001:db8:21::4',
-    incomingEcs: '192.0.2.0/24', upstreamEcs: cacheHit ? '' : '198.51.100.0/24',
+    clientIp: ipv6 ? '2001:db8:21:abcd::4' : '192.0.2.17',
+    incomingEcs: supplied ? (ipv6 ? '2001:db8:21:abcd::/64' : '192.0.2.0/25') : '',
+    upstreamEcs: cacheHit || time % 5 === 0 ? '' : (ipv6 ? '2001:db8:21:ab00::/56' : '198.51.100.0/24'),
     forwarded: !cacheHit, cacheHit,
   }
   if (rcode === 'NOERROR') {
