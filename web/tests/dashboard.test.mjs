@@ -30,6 +30,7 @@ test('preview log responses include storage on first, next and empty pages', asy
   const end = Math.floor(Date.now()/1000) + 60
   const params = '?from=' + (end - 86400) + '&to=' + end
   const first = await preview('logs' + params)
+  assert.deepEqual(new Set(first.items.map(row => row.protocol)), new Set(['DoH2', 'DoH3']))
   assert.ok(first.storage.freeBytes > 0)
   assert.ok(first.nextCursor)
   const next = await preview('logs' + params + '&cursor=' + first.nextCursor)
@@ -85,7 +86,7 @@ test('preview keeps tokens out of the list and supports viewing and changing lin
   const token = 'example-home_1'
   const {user, url} = await preview('users', 'POST', {name:'新用户', token})
   const path = 'users/'+user.id
-  assert.equal(url, 'https://dns.example.invalid/dns-query/'+token)
+  assert.equal(url, 'https://dns.example.invalid:8443/dns-query/'+token)
   assert.equal(user.lastSeen, 0)
   assert.equal((await preview(path+'/reveal','POST')).url, url)
   assert.ok(!JSON.stringify(await preview('users')).includes(token))

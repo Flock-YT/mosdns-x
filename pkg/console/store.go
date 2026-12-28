@@ -63,11 +63,19 @@ type snapshot struct {
 	byDigest map[[sha256.Size]byte]binding
 }
 
+// Listener contains only the binding information shown to an administrator.
+type Listener struct {
+	Service string `json:"service"`
+	Network string `json:"network"`
+	Addr    string `json:"addr"`
+}
+
 type Console struct {
 	admin            administrator
 	db               *bolt.DB
 	stats            *dnsstats.Store
 	publicURL        string
+	listeners        []Listener
 	tokenCipher      cipher.AEAD
 	router           *http.ServeMux
 	current          atomic.Pointer[snapshot]
@@ -263,7 +271,7 @@ func (c *Console) commit(cfg config, action, detail string) error {
 	return nil
 }
 
-func Open(dir, publicURL string, credentials Credentials) (*Console, error) {
+func Open(dir, publicURL string, credentials Credentials, listeners ...Listener) (*Console, error) {
 	admin, err := credentials.administrator()
 	if err != nil {
 		return nil, err
@@ -300,7 +308,10 @@ func Open(dir, publicURL string, credentials Credentials) (*Console, error) {
 		db.Close()
 		return nil, err
 	}
-	c := &Console{admin: admin, db: db, stats: stats, tokenCipher: tokenCipher, publicURL: strings.TrimSuffix(publicURL, "/")}
+	c := &Console{
+		admin: admin, db: db, stats: stats, tokenCipher: tokenCipher,
+		publicURL: strings.TrimSuffix(publicURL, "/"), listeners: listeners,
+	}
 	c.current.Store(s)
 	c.routes()
 	return c, nil

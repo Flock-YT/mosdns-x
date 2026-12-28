@@ -96,7 +96,7 @@ func runMosdns(ctx context.Context, cfg *Config) (retErr error) {
 	defer func() { retErr = errors.Join(retErr, m.shutdown()) }()
 	if cfg.Console != nil {
 		m.consolePath = base
-		if err := m.openConsole(cfg.Console); err != nil {
+		if err := m.openConsole(cfg.Console, cfg.Servers); err != nil {
 			return fmt.Errorf("console: %w", err)
 		}
 	}

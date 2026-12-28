@@ -6,6 +6,11 @@ import { settings, summary, notify, refresh } from '../state'
 import { size } from '../format'
 import DialogBox from '../components/DialogBox.vue'
 
+function listenerLabel(service: string, network: string) {
+  if (service === 'panel') return 'Web 面板'
+  return network === 'udp' || network === 'unixgram' ? 'DNS 查询（DoH3）' : 'DNS 查询（DoH2）'
+}
+
 const storage = computed(()=>summary.value?.storage)
 const draft = ref<Settings>({...settings.value!})
 const clearLabels = {logs:'查询明细', stats:'汇总统计', all:'查询明细和汇总统计'}
@@ -76,14 +81,28 @@ async function submit(){
         </div>
       </form>
       <section class="panel stack">
-        <div class="split">
-          <div class="row"><span class="tile mint"><Link2/></span><h2>DoH 基础地址</h2></div>
-          <a class="link" href="#users">管理用户</a>
-        </div>
-        <code>{{ session?.publicURL }}</code>
+        <div class="row"><span class="tile sand"><LockKeyhole/></span><h2>管理员账号</h2></div>
+        <p>如需更改账号或密码，请修改主配置文件中的 <code>console</code> 设置并重启服务。重启后需重新登录。</p>
       </section>
     </div>
     <div class="stack">
+      <section class="panel stack">
+        <div class="split">
+          <div class="row"><span class="tile mint"><Link2/></span><h2>服务端口</h2></div>
+          <a class="link" href="#users">管理用户</a>
+        </div>
+        <div class="listeners">
+          <div class="split" v-for="(listener,i) in session?.listeners" :key="i">
+            <span>{{ listenerLabel(listener.service, listener.network) }} · {{ listener.network.toUpperCase() }}</span>
+            <code>{{ listener.addr }}</code>
+          </div>
+          <div class="split">
+            <span>DoH 对外地址</span>
+            <code>{{ session?.publicURL }}</code>
+          </div>
+        </div>
+        <small>面板和 DNS 查询使用独立端口。修改配置文件后重启服务生效。</small>
+      </section>
       <section class="panel stack">
         <div class="row"><span class="tile violet"><HardDrive/></span><h2>本地存储</h2></div>
         <div v-if="storage" class="row usage">
@@ -97,10 +116,6 @@ async function submit(){
           </select>
           <button class="btn" :disabled="busy" @click="ask('clear')"><Trash2/>清理数据</button>
         </div>
-      </section>
-      <section class="panel stack">
-        <div class="row"><span class="tile sand"><LockKeyhole/></span><h2>管理员账号</h2></div>
-        <p>如需更改账号或密码，请修改主配置文件中的 <code>console</code> 设置并重启服务。重启后需重新登录。</p>
       </section>
     </div>
     <DialogBox v-if="confirmAction" :busy="busy" title="确认清理数据" @close="confirmAction=undefined;error=''">
@@ -122,6 +137,11 @@ async function submit(){
 </template>
 <style scoped>
 .grid {align-items:start}
+.listeners > div {padding:10px 0}
+.listeners > div + div {border-top:1px solid var(--line)}
+.listeners > div:first-child {padding-top:0}
+.listeners > div:last-child {padding-bottom:0}
+.listeners span {color:var(--dim);font-size:13px}
 .usage {background:var(--bg);border-radius:12px;padding:15px}
 .usage > div {flex:1}
 [role=switch]{border-radius:20px;background:var(--muted);width:44px;display:flex;padding:3px}

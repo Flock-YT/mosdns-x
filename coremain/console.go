@@ -25,9 +25,29 @@ import (
 	"golang.org/x/term"
 )
 
-func loopback(addr string) bool {
+func loopbackPort(addr string) uint16 {
 	a, err := netip.ParseAddrPort(addr)
-	return err == nil && a.Addr().IsLoopback() && a.Port() != 0
+	if err != nil || !a.Addr().IsLoopback() {
+		return 0
+	}
+	return a.Port()
+}
+
+func (l *ServerListenerConfig) consoleNetwork() string {
+	switch l.Protocol {
+	case "doh", "https":
+		if l.UnixDomainSocket {
+			return "unix"
+		}
+		return "tcp"
+	case "doh3", "h3":
+		if l.UnixDomainSocket {
+			return "unixgram"
+		}
+		return "udp"
+	default:
+		return ""
+	}
 }
 
 // Check the merged configuration before any listener is started. There is no
@@ -43,20 +63,27 @@ func validateConsole(cfg *Config) (string, error) {
 	if c.DataDir == "" {
 		c.DataDir = "console-data"
 	}
-	if !loopback(c.Listen) {
+	panelPort := loopbackPort(c.Listen)
+	if panelPort == 0 {
 		return "", errors.New("console.listen must be a loopback IP and port")
 	}
-	if cfg.API.HTTP != "" && !loopback(cfg.API.HTTP) {
+	if cfg.API.HTTP != "" && loopbackPort(cfg.API.HTTP) == 0 {
 		return "", errors.New("console requires api.http to be disabled or bound to a loopback IP")
 	}
 	u, err := url.Parse(c.PublicURL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(c.PublicURL, "#") || u.RawPath != "" || u.EscapedPath() != u.Path || strings.HasSuffix(u.Host, ":") {
 		return "", errors.New("console.public_url must be an HTTPS base URL without credentials, query or fragment")
 	}
+	publicPort := uint16(443)
 	if port := u.Port(); port != "" {
-		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
 			return "", errors.New("invalid console.public_url port")
 		}
+		publicPort = uint16(n)
+	}
+	if publicPort == panelPort {
+		return "", fmt.Errorf("console.public_url must use a different port from console.listen (%d)", panelPort)
 	}
 	base := strings.TrimSuffix(u.Path, "/")
 	if base == "" {
@@ -73,10 +100,22 @@ func validateConsole(cfg *Config) (string, error) {
 			if l == nil {
 				return "", fmt.Errorf("%s: empty listener", prefix)
 			}
-			switch l.Protocol {
-			case "doh", "https", "doh3", "h3":
-			default:
+			network := l.consoleNetwork()
+			if network == "" {
 				return "", fmt.Errorf("%s: console requires DoH or DoH3, got %q", prefix, l.Protocol)
+			}
+			if !l.UnixDomainSocket {
+				_, service, err := net.SplitHostPort(l.Addr)
+				if err != nil {
+					return "", fmt.Errorf("%s.addr: %w", prefix, err)
+				}
+				port, err := net.LookupPort(network, service)
+				if err != nil || port == 0 {
+					return "", fmt.Errorf("%s.addr: invalid DNS port", prefix)
+				}
+				if port == int(panelPort) {
+					return "", fmt.Errorf("%s.addr must use a different port from console.listen (%d)", prefix, panelPort)
+				}
 			}
 			if l.URLPath != "" && strings.TrimSuffix(l.URLPath, "/") != base {
 				return "", fmt.Errorf("%s: url_path must match console.public_url", prefix)
@@ -96,10 +135,16 @@ func (c consoleAccess) Malformed() {
 	c.Stats().Record(dnsstats.Event{Time: time.Now(), Malformed: true})
 }
 
-func (m *Mosdns) openConsole(cfg *ConsoleConfig) error {
+func (m *Mosdns) openConsole(cfg *ConsoleConfig, servers []ServerConfig) error {
+	listeners := []console.Listener{{Service: "panel", Network: "tcp", Addr: cfg.Listen}}
+	for _, s := range servers {
+		for _, l := range s.Listeners {
+			listeners = append(listeners, console.Listener{Service: "dns", Network: l.consoleNetwork(), Addr: l.Addr})
+		}
+	}
 	c, err := console.Open(cfg.DataDir, cfg.PublicURL, console.Credentials{
 		Username: cfg.Username, Password: cfg.Password, PasswordHash: cfg.PasswordHash,
-	})
+	}, listeners...)
 	if err != nil {
 		return err
 	}

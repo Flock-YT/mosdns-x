@@ -252,7 +252,10 @@ func (h lifecycleHandler) ServeDNS(ctx context.Context, msg *dns.Msg, meta *quer
 	if e.Domain == "" {
 		e.Domain = "."
 	}
-	if meta.GetProtocol() == query_context.ProtocolH3 {
+	switch meta.GetProtocol() {
+	case query_context.ProtocolH2:
+		e.Protocol = "DoH2"
+	case query_context.ProtocolH3:
 		e.Protocol = "DoH3"
 	}
 	stats := h.m.console.Stats()

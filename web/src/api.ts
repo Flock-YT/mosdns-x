@@ -1,6 +1,7 @@
 import { ref, shallowRef } from 'vue'
 
-export type Session = { csrf: string; publicURL: string }
+type Listener = { service: 'panel' | 'dns'; network: string; addr: string }
+export type Session = { csrf: string; publicURL: string; listeners: Listener[] }
 export type User = { id: string; name: string; enabled: boolean; createdAt: number; lastSeen: number }
 export type Credential = { user: User; url: string }
 export type Settings = { logDays: number; statsDays: number; logEnabled: boolean }

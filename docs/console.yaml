@@ -7,8 +7,8 @@ console:
   # 运行 mosdns hash-password，把完整输出填入下面的引号中。
   # 使用明文时，将 password_hash 改为 password，填写 12 至 256 字节的密码。
   password_hash: ''
-  listen: 127.0.0.1:9090
-  public_url: https://dns.example.com:8443/dns-query
+  listen: 127.0.0.1:9090  # 仅 Web 面板和管理 API，须与 DNS 端口分开
+  public_url: https://dns.example.com:8443/dns-query  # 客户端使用的 DNS 地址
   data_dir: ./console-data
 
 plugins:
@@ -26,6 +26,7 @@ plugins:
 
 servers:
   - exec: resolve
+    # 直连时两个监听使用 public_url 中的端口，分别开放 TCP 和 UDP。
     listeners:
       - protocol: doh
         addr: ":8443"

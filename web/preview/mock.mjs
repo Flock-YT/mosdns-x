@@ -4,14 +4,19 @@ import { ref, shallowRef } from 'vue'
 const now = () => Math.floor(Date.now()/1000)
 const start = now()
 const day = 86400
-const publicURL = 'https://dns.example.invalid/dns-query'
+const publicURL = 'https://dns.example.invalid:8443/dns-query'
+const listeners = [
+  {service:'panel', network:'tcp', addr:'127.0.0.1:9090'},
+  {service:'dns', network:'tcp', addr:':8443'},
+  {service:'dns', network:'udp', addr:':8443'},
+]
 const storage = {bytes:17659800,freeBytes:28041894424,dropped:0,lastError:'',lastDrop:0}
 export const session = shallowRef(null)
 export const booting = ref(true)
 export const bootError = ref('')
 export const errorText = e => e.message
 export function initSession() {
-  session.value = {publicURL, csrf:''}
+  session.value = {publicURL, listeners, csrf:''}
   booting.value = false
 }
 
@@ -47,7 +52,7 @@ for (let m=0;m<7*1440;m++){
     events.push({
       time:start-m*60-Math.floor(60*i/count),userId:users[userIndex].id,
       domain:domains[random()<.5?userIndex:Math.floor(random()*domains.length)],
-      protocol:i%3?'DoH':'DoH3', type:['A','A','AAAA','A','AAAA','HTTPS','MX'][i%7],
+      protocol:i%3?'DoH2':'DoH3', type:['A','A','AAAA','A','AAAA','HTTPS','MX'][i%7],
       rcode:random()<.006?'SERVFAIL':random()<.024?'NXDOMAIN':'NOERROR',
       latencyMs:Math.floor(random()**3*482)/10+.2,
     })
@@ -122,7 +127,7 @@ function query(params, logs) {
 
 export async function api(path,method='GET',body={}) {
   const [route,search]=path.split('?')
-  if(route==='login')return {publicURL,csrf:''}
+  if(route==='login')return {publicURL,listeners,csrf:''}
   if(route==='logout')return {}
   if(route==='summary'||route==='logs')return query(new URLSearchParams(search),route==='logs')
   if(route==='audit')return {entries:[...entries]}

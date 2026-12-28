@@ -191,7 +191,7 @@ func (r *request) setCookie(value string) {
 }
 
 func (c *Console) getSession(r *request) (any, error) {
-	return map[string]string{"csrf": r.session.csrf, "publicURL": c.publicURL}, nil
+	return map[string]any{"csrf": r.session.csrf, "publicURL": c.publicURL, "listeners": c.listeners}, nil
 }
 
 // One global budget for the single administrator. Forwarding headers cannot

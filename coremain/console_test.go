@@ -25,6 +25,7 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pmkol/mosdns-x/pkg/console"
 	"github.com/pmkol/mosdns-x/pkg/dnsstats"
 	"github.com/pmkol/mosdns-x/pkg/dnsutils"
 	"github.com/pmkol/mosdns-x/pkg/executable_seq"
@@ -98,6 +99,45 @@ func TestStrictConfig(t *testing.T) {
 	cfg.Console = nil
 	_, err = validateConsole(cfg)
 	require.NoError(t, err)
+}
+
+func TestConsoleSeparatePorts(t *testing.T) {
+	dnsListener := &ServerListenerConfig{Protocol: "doh", Addr: ":8443", Cert: "cert", Key: "key"}
+	other := &ServerListenerConfig{Protocol: "h3", Addr: "[::]:8443", Cert: "cert", Key: "key"}
+	cfg := &Config{
+		Console: &ConsoleConfig{PublicURL: "https://dns.example.com/dns-query"},
+		Servers: []ServerConfig{
+			{Listeners: []*ServerListenerConfig{dnsListener}},
+			{Listeners: []*ServerListenerConfig{other}},
+		},
+	}
+	// A reverse proxy may publish a different DNS port. TCP and UDP may share one.
+	_, err := validateConsole(cfg)
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1:9090", cfg.Console.Listen)
+	for _, tc := range []struct{ protocol, addr string }{
+		{"doh", ":9090"}, {"https", "localhost:09090"}, {"doh3", "[::]:9090"}, {"h3", "192.0.2.1:9090"},
+	} {
+		other.Protocol, other.Addr = tc.protocol, tc.addr
+		_, err = validateConsole(cfg)
+		require.ErrorContains(t, err, "servers[1].listeners[0].addr")
+		require.ErrorContains(t, err, "console.listen")
+	}
+	for _, addr := range []string{":0", ":65536", "missing-port"} {
+		other.Addr = addr
+		_, err = validateConsole(cfg)
+		require.ErrorContains(t, err, "servers[1].listeners[0].addr")
+	}
+	other.UnixDomainSocket, other.Addr = true, "/tmp/dns.sock"
+	_, err = validateConsole(cfg)
+	require.NoError(t, err)
+	cfg.Console.Listen = "[::1]:443"
+	_, err = validateConsole(cfg)
+	require.ErrorContains(t, err, "console.public_url")
+	cfg.Console.Listen = "127.0.0.1:19090"
+	cfg.Console.PublicURL = "https://dns.example.com:19090"
+	_, err = validateConsole(cfg)
+	require.ErrorContains(t, err, "console.public_url")
 }
 
 type integrationResolver struct {
@@ -201,9 +241,17 @@ func TestConsoleDoH(t *testing.T) {
 			require.NoError(t, json.NewDecoder(resp.Body).Decode(target))
 		}
 	}
-	var session struct{ CSRF string }
+	var session struct {
+		CSRF      string
+		Listeners []console.Listener
+	}
 	api("POST", "login", `{"username":"admin","password":"`+pass+`"}`, &session)
 	csrf = session.CSRF
+	require.Equal(t, []console.Listener{
+		{Service: "panel", Network: "tcp", Addr: admin},
+		{Service: "dns", Network: "tcp", Addr: addr},
+		{Service: "dns", Network: "udp", Addr: addr},
+	}, session.Listeners)
 	type issued struct {
 		User struct{ ID string }
 		URL  string
@@ -277,7 +325,7 @@ func TestConsoleDoH(t *testing.T) {
 	for _, u := range list.Users {
 		require.Zero(t, u.LastSeen)
 	}
-	// Two devices use the same link over separate DoH and DoH3 connections.
+	// Two devices use the same link over separate DoH2 and DoH3 connections.
 	query(h2, alice.URL, "WWW.Example.", "GET", 200)
 	query(h2, alice.URL, "docs.example.", "GET", 200)
 	query(h3, alice.URL, "www.example.", "POST", 200)
@@ -306,21 +354,27 @@ func TestConsoleDoH(t *testing.T) {
 	require.EqualValues(t, 3, s.Malformed)
 	require.EqualValues(t, 1, s.Failed)
 	require.Equal(t, dnsstats.Count{Name: "www.example", Count: 3}, s.Domains[0])
-	require.Len(t, s.Protocols, 2)
+	require.Equal(t, []dnsstats.Count{{Name: "DoH2", Count: 4}, {Name: "DoH3", Count: 2}}, s.Protocols)
 	require.Equal(t, []dnsstats.Count{{Name: alice.User.ID, Count: 5}, {Name: bob.User.ID, Count: 1}}, s.Users)
 	var filtered dnsstats.Summary
 	api("GET", "summary"+suffix+"&userId="+alice.User.ID, "", &filtered)
 	require.EqualValues(t, 5, filtered.Total)
 	require.EqualValues(t, 1, filtered.Active)
-	require.Len(t, filtered.Protocols, 2)
+	require.Equal(t, []dnsstats.Count{{Name: "DoH2", Count: 3}, {Name: "DoH3", Count: 2}}, filtered.Protocols)
 	var logs dnsstats.LogPage
 	api("GET", "logs"+suffix+"&userId="+alice.User.ID, "", &logs)
 	require.Len(t, logs.Items, 5)
+	var protocols []string
 	for _, item := range logs.Items {
+		protocols = append(protocols, item.Protocol)
 		require.Equal(t, alice.User.ID, item.UserID)
 		require.NotNil(t, item.Details)
 		require.Equal(t, "127.0.0.1", item.Details.ClientIP)
+		if item.Domain == "ok.example" {
+			require.Equal(t, "DoH3", item.Protocol)
+		}
 		if item.Domain == "docs.example" {
+			require.Equal(t, "DoH2", item.Protocol)
 			require.Equal(t, "2001:db8:2::/56", item.Details.IncomingECS)
 			require.False(t, item.Details.Forwarded)
 			require.Equal(t, []dnsstats.Answer{
@@ -329,6 +383,25 @@ func TestConsoleDoH(t *testing.T) {
 			}, item.Details.Answers)
 		}
 	}
+	require.ElementsMatch(t, []string{"DoH2", "DoH2", "DoH2", "DoH3", "DoH3"}, protocols)
+
+	// Neither DNS transport serves the dashboard or the management API.
+	for _, transport := range []*http.Client{h2, h3} {
+		for _, path := range []string{"/", "/api/v1/session"} {
+			resp, err := transport.Get("https://" + addr + path)
+			require.NoError(t, err)
+			resp.Body.Close()
+			require.Equal(t, http.StatusForbidden, resp.StatusCode)
+		}
+	}
+	// Even a valid query sent to the management listener must not reach DNS.
+	wire, err := new(dns.Msg).SetQuestion("panel.example.", dns.TypeA).Pack()
+	require.NoError(t, err)
+	resp, err := client.Post(origin+strings.TrimPrefix(alice.URL, "https://"+addr), "application/dns-message", bytes.NewReader(wire))
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
+	require.EqualValues(t, 6, count.Load())
 	rawLogs, err := os.ReadFile(cfg.Log.File)
 	require.NoError(t, err)
 	for _, link := range []string{old, bob.URL, alice.URL} {

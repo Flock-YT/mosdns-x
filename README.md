@@ -54,9 +54,9 @@ cd mosdns-x
 
 **仅试用普通 DNS** 时直接执行 `./mosdns start -c config.yaml`。包内默认配置只监听本机 `127.0.0.1:5533`，可在另一个终端运行 `dig @127.0.0.1 -p 5533 example.org` 验证。
 
-**使用 Web 控制台** 时，从 v1.1.1 升级可沿用原配置和数据目录。从 v1.1.0 及更早版本升级需[备份并准备空数据目录](docs/console.md#配置与升级)。
+**使用 Web 控制台** 时，从 v1.1.1 或 v1.2.0 升级可沿用数据目录，请先核对面板和 DNS 端口。从 v1.1.0 及更早版本升级需[备份并准备空数据目录](docs/console.md#配置与升级)。
 
-先准备域名、可信证书与私钥。复制示例，修改 `console.public_url`、证书路径、监听端口与上游。默认示例需要 `8443/TCP` 和 `8443/UDP`。
+先准备域名、可信证书与私钥。复制示例，修改 `console.public_url`、证书路径、监听端口与上游。示例中 Web 面板和管理 API 只监听 `127.0.0.1:9090`，对外仅开放 DNS 查询的 `8443/TCP`（DoH2）和 `8443/UDP`（DoH3）。面板端口须与 DNS 监听端口、DNS 对外端口分开，登录后可在「系统设置」中核对。
 
 ```sh
 umask 077
@@ -75,18 +75,18 @@ cp docs/console.yaml private.yaml
 [Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 [GHCR](https://github.com/Flock-YT/mosdns-x/pkgs/container/mosdns-x) 提供相同的 Linux amd64、arm64 镜像。可直接下载正式版并检查版本。
 
 ```sh
-docker pull flockyt/mosdns-x:v1.2.0
-docker run --rm flockyt/mosdns-x:v1.2.0 version
+docker pull flockyt/mosdns-x:v1.2.1
+docker run --rm flockyt/mosdns-x:v1.2.1 version
 ```
 
-也可使用 `ghcr.io/flock-yt/mosdns-x:v1.2.0`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
+也可使用 `ghcr.io/flock-yt/mosdns-x:v1.2.1`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
 
 ### Linux Docker Compose
 
-在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.2.0 镜像。
+在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.2.1 镜像。
 
 ```sh
-export MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.0
+export MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.1
 docker compose pull mosdns
 docker compose run --rm --pull never mosdns hash-password
 # 将完整输出填入 runtime/config.yaml 的 console.password_hash
