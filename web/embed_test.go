@@ -28,6 +28,10 @@ func TestEmbeddedConsole(t *testing.T) {
 	require.Equal(t, "no-store", index.Header().Get("Cache-Control"))
 	require.NotEmpty(t, index.Header().Get("Content-Security-Policy"))
 	require.Contains(t, index.Body.String(), `id="app"`)
+	require.NotContains(t, index.Body.String(), "mosdns-x")
+	require.NotContains(t, index.Body.String(), "/mark.svg")
+	require.Contains(t, index.Body.String(), "<title>管理后台 · 登录</title>")
+	require.Contains(t, index.Body.String(), `href="/grid.svg"`)
 	assets := regexp.MustCompile(`(?:src|href)="(/[^"]+)"`).FindAllStringSubmatch(index.Body.String(), -1)
 	require.NotEmpty(t, assets)
 	for _, asset := range assets {

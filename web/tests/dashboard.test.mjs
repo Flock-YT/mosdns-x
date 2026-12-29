@@ -2,8 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { bucketBounds, listenerLabel, storageWarnings } from '../src/format.ts'
-import { session } from '../src/api.ts'
-import { api as preview } from '../preview/mock.mjs'
+import { nextTick } from 'vue'
+import { session, genericLogin, booting, bootError } from '../src/api.ts'
+import { api as preview, genericLogin as previewLogin } from '../preview/mock.mjs'
 
 test('listener labels distinguish HTTP proxy backends from direct DoH listeners on the same transport', () => {
   for (const network of ['tcp', 'unix']) {
@@ -84,7 +85,8 @@ async function loadDashboard() {
     get hash() { return hash },
     set hash(value) { hash = '#' + value },
   }
-  globalThis.document = { title: '' }
+  const icon = { href: '/grid.svg', getAttribute(name) { return this[name] } }
+  globalThis.document = { title: '', querySelector: () => icon }
   globalThis.window = { addEventListener() {}, scrollTo() {}, setTimeout }
   try {
     return await import('../src/state.ts')
@@ -92,6 +94,43 @@ async function loadDashboard() {
     hooks.deregister()
   }
 }
+
+test('loading, connection errors and generic login never show the console title or icon', async () => {
+  const state = await loadDashboard()
+  const icon = document.querySelector('link[rel="icon"]')
+  const check = async (title = '管理后台 · 登录', href = '/grid.svg') => {
+    await nextTick()
+    assert.equal(document.title, title)
+    assert.equal(icon.href, href)
+  }
+  genericLogin.value = false
+  await check()
+  bootError.value = '连接失败'
+  booting.value = false
+  await check()
+  bootError.value = ''
+  await check('mosdns-x · 管理登录', '/mark.svg')
+  genericLogin.value = true
+  state.go('logs/servfail')
+  await check()
+  session.value = await preview('login')
+  await check('mosdns-x · 查询日志', '/mark.svg')
+  session.value = null
+  await check()
+  state.go('overview')
+})
+
+test('preview saves its login appearance independently of retention settings', async () => {
+  const before = await preview('settings')
+  assert.deepEqual(await preview('settings/login'), {generic:false})
+  await preview('settings/login', 'PUT', {generic:true})
+  await preview('logout','POST',{})
+  assert.equal(previewLogin.value,true)
+  assert.deepEqual(await preview('settings/login'), {generic:true})
+  assert.deepEqual(await preview('settings'),before)
+  await preview('settings/login','PUT',{generic:false})
+  assert.equal(previewLogin.value,false)
+})
 
 test('reapplying a rolling preset refreshes the current minute without loading summary on logs', async t => {
   const state = await loadDashboard()

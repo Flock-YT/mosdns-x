@@ -1,5 +1,5 @@
 import { computed, ref, shallowRef, watch, onMounted, onBeforeUnmount } from 'vue'
-import { api, errorText, session, type User, type Settings, type Summary } from './api'
+import { api, booting, bootError, errorText, genericLogin, session, type LoginSettings, type User, type Settings, type Summary } from './api'
 import { rollingRange } from './format'
 
 export const pages = {
@@ -43,14 +43,21 @@ export function go(p: Page | 'logs/servfail') {
   hash.value = location.hash
 }
 window.addEventListener('hashchange', () => { hash.value = location.hash })
-watch([page, session], () => {
-  document.title = 'mosdns-x · ' + (session.value ? pages[page.value] : '管理登录')
+const neutral = computed(() => booting.value || !!bootError.value || (!session.value && genericLogin.value))
+watch(neutral, generic => {
+  const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+  const href = generic ? '/grid.svg' : '/mark.svg'
+  if (icon && icon.getAttribute('href') !== href) icon.href = href
+}, { immediate: true })
+watch([page, session, neutral], () => {
+  document.title = neutral.value ? '管理后台 · 登录' : 'mosdns-x · ' + (session.value ? pages[page.value] : '管理登录')
   window.scrollTo(0, 0)
 }, { immediate: true })
 
 export const users = shallowRef<User[]>([])
 export const userMap = computed(() => new Map(users.value.map(u => [u.id, u])))
 export const settings = shallowRef<Settings>()
+export const loginSettings = shallowRef<LoginSettings>()
 export const summary = shallowRef<Summary>()
 export const range = ref(86400)
 export const interval = shallowRef(rollingRange(range.value))
@@ -163,7 +170,15 @@ export async function refresh(auto = false) {
     const data = await api<Settings>('settings', 'GET', undefined, signal)
     if (seq === token && settings.value === current) settings.value = data
   }
-  const results = await Promise.allSettled([loadSummary(), loadSettings(), hasDoH.value ? loadUsers(signal) : undefined])
+  const loadLoginSettings = async () => {
+    if (page.value !== 'settings') return
+    const current = loginSettings.value
+    const data = await api<LoginSettings>('settings/login', 'GET', undefined, signal)
+    if (seq === token && loginSettings.value === current) loginSettings.value = data
+  }
+  const results = await Promise.allSettled([
+    loadSummary(), loadSettings(), loadLoginSettings(), hasDoH.value ? loadUsers(signal) : undefined,
+  ])
   if (seq !== token || !session.value) return
   const failed = results.find(r => r.status === 'rejected')
   error.value = failed ? errorText(failed.reason) : ''
@@ -178,6 +193,7 @@ export function useConsole() {
   }
   watch([page, session, range, () => range.value ? null : interval.value, selectedServer, selectedUser, selectedDomain], () => {
     const loggedIn = !!session.value
+    if (!loggedIn || page.value !== 'settings') loginSettings.value = undefined
     if (!loggedIn) {
       token++
       pending?.abort()

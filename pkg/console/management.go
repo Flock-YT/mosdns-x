@@ -174,6 +174,32 @@ func validSettings(s dnsstats.Settings) bool {
 	return s.LogDays >= 1 && s.LogDays <= 365 && s.StatsDays >= 1 && s.StatsDays <= 3650
 }
 
+func (c *Console) loginSettings(r *request) (any, error) {
+	prev := c.current.Load()
+	if r.Method != http.MethodPut {
+		return map[string]bool{"generic": prev.GenericLogin}, nil
+	}
+	var input struct {
+		Generic *bool `json:"generic"`
+	}
+	if err := r.decode(&input); err != nil {
+		return nil, err
+	}
+	if input.Generic == nil {
+		return nil, invalid("请指定是否开启登录页伪装")
+	}
+	if *input.Generic == prev.GenericLogin {
+		return input, nil
+	}
+	cfg := prev.clone()
+	cfg.GenericLogin = *input.Generic
+	detail := "关闭"
+	if cfg.GenericLogin {
+		detail = "开启"
+	}
+	return input, c.commit(cfg, "修改登录页伪装", detail)
+}
+
 func (c *Console) settings(r *request) (any, error) {
 	prev := c.current.Load()
 	if r.Method != http.MethodPut {

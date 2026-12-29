@@ -47,8 +47,10 @@ const leaving = ref(false)
 const hasScope = computed(() => page.value !== 'settings')
 async function logout() {
   leaving.value = true
+  const before = session.value
   try {
     await api('logout', 'POST', {})
+    if (session.value !== before) return
     session.value = null
     drawer.value = false
     go('overview')
@@ -62,8 +64,7 @@ onMounted(initSession)
 
 <template>
   <div v-if="booting || bootError" class="boot stack" role="status">
-    <Brand />
-    <LoaderCircle v-if="booting" class="spin" />
+    <LoaderCircle v-if="booting" aria-label="加载中" class="spin" />
     <template v-else><p>{{ bootError }}</p><button class="btn" @click="initSession"><RefreshCw />重试</button></template>
   </div>
   <Login v-else-if="!session" />

@@ -18,6 +18,7 @@ const listeners = [
 ]
 const storage = {bytes:17659800,freeBytes:28041894424,dropped:0,lastError:'',lastDrop:0}
 export const session = shallowRef(null)
+export const genericLogin = ref(false)
 export const booting = ref(true)
 export const bootError = ref('')
 export const errorText = e => e.message
@@ -183,6 +184,13 @@ export async function api(path,method='GET',body={}) {
   if(route==='security/non-doh-ips')return query(new URLSearchParams(search),true,false,true)
   if(route==='security/client-ips')return query(new URLSearchParams(search),true,true)
   if(route==='audit')return {entries:[...entries]}
+  if(route==='settings/login'){
+    if(method==='PUT'){
+      genericLogin.value=body.generic
+      audit('修改登录页伪装',body.generic?'开启':'关闭')
+    }
+    return {generic:genericLogin.value}
+  }
   if(route==='settings'){
     if(method==='PUT'){
       const {logEnabled,logDays,statsDays}=body

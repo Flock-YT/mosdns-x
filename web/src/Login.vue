@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ArrowRight, Eye, EyeOff, UserRound, KeyRound, LockKeyhole, AlertCircle } from '@lucide/vue'
-import { api, session, errorText, type Session } from './api'
+import { api, genericLogin, session, errorText, type Session } from './api'
 import Brand from './components/Brand.vue'
 import ThemeButton from './components/ThemeButton.vue'
 const username = ref('')
@@ -22,9 +22,9 @@ async function login() {
 }
 </script>
 <template>
-  <div class="login-screen">
+  <div class="login-screen" :class="{ generic: genericLogin }">
     <div class="login-panel">
-      <section class="login-cover">
+      <section v-if="!genericLogin" class="login-cover">
         <Brand />
         <p class="tagline">每一次解析，<br>都有迹可循。</p>
         <svg class="network" viewBox="0 0 560 460" fill="none" aria-hidden="true">
@@ -46,12 +46,15 @@ async function login() {
         </svg>
       </section>
       <section class="login-form">
-        <div class="split theme-place"><Brand /><ThemeButton /></div>
+        <div v-if="!genericLogin" class="split theme-place"><Brand /><ThemeButton /></div>
         <form class="stack" @submit.prevent="login">
-          <div class="tile"><LockKeyhole :size="23" /></div>
-          <h1>管理员登录</h1>
+          <h1 v-if="genericLogin"><img src="/grid.svg" width="28" height="28" alt="">管理后台</h1>
+          <template v-else>
+            <div class="tile"><LockKeyhole :size="23" /></div>
+            <h1>管理员登录</h1>
+          </template>
           <div>
-            <label for="login-username">管理员账号</label>
+            <label for="login-username">{{ genericLogin ? '账号' : '管理员账号' }}</label>
             <div class="login-field">
               <UserRound />
               <input id="login-username" v-model="username" type="text" autocomplete="username" autocapitalize="none"
@@ -59,7 +62,7 @@ async function login() {
             </div>
           </div>
           <div>
-            <label for="login-password">管理密码</label>
+            <label for="login-password">{{ genericLogin ? '密码' : '管理密码' }}</label>
             <div class="login-field">
               <KeyRound />
               <input id="login-password" v-model="password" :type="shown ? 'text' : 'password'" autocomplete="current-password"
@@ -71,11 +74,12 @@ async function login() {
           </div>
           <div v-if="error" class="notice danger" role="alert"><AlertCircle />{{ error }}</div>
           <button type="submit" class="btn primary" :disabled="pending">
-            {{ pending ? '正在验证…' : '登录控制台' }}<ArrowRight />
+            {{ pending ? '正在验证…' : genericLogin ? '登录' : '登录控制台' }}<ArrowRight v-if="!genericLogin" />
           </button>
           <details>
             <summary>忘记密码？</summary>
-            <p>请在主配置文件的 <code>console</code> 中更新密码或密码哈希，然后重启服务。</p>
+            <p v-if="genericLogin">请联系管理员重置密码。</p>
+            <p v-else>请在主配置文件的 <code>console</code> 中更新密码或密码哈希，然后重启服务。</p>
           </details>
         </form>
       </section>
@@ -128,4 +132,29 @@ details p {margin-top:10px}
  .login-screen {padding:15px}
  .login-form {padding:92px 24px 37px}
 }
+.generic {
+  --paper:#fff; --ink:#202328; --dim:#646870; --muted:#747884; --border:#dfdfe2;
+  --accent:#292d36; --blue:#454d60; --wash:#eceef3;
+  background:#f6f6f6; color:var(--ink);
+}
+[data-theme=dark] .generic {
+  --paper:#202126; --ink:#efeff0; --dim:#bfc1c7; --muted:#a8abb4; --border:#48494f;
+  --accent:#414b61; --blue:#c4cee0; --wash:#303542;
+  background:#151518;
+}
+.generic .login-panel {
+  grid-template-columns:100%; width:min(100%,354px); min-height:0;
+  border:1px solid var(--border); border-radius:14px; box-shadow:0 4px 20px #2023280a;
+}
+.generic .login-form {padding:32px clamp(22px,7vw,36px) 26px}
+.generic .stack {gap:15px}
+.generic h1 {text-align:center; font-size:21px; letter-spacing:.4px; margin-bottom:5px}
+.generic h1 img {display:block; margin:0 auto 10px}
+.generic .login-field input,.generic .primary {min-height:44px;border-radius:7px}
+.generic .login-field > svg {top:50%;transform:translateY(-50%);left:12px}
+.generic .login-field button {top:50%;transform:translateY(-50%);right:3px}
+.generic .login-field input {padding-left:38px}
+.generic .primary {margin-top:4px;letter-spacing:3px;font-size:14px;box-shadow:none}
+.generic .primary:hover:not(:disabled) {background:#4f586d;box-shadow:none}
+.generic details {font-size:12px;text-align:center}
 </style>

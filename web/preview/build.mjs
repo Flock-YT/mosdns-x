@@ -7,7 +7,9 @@ import vue from '@vitejs/plugin-vue'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const file = process.argv[2] ? resolve(process.argv[2]) : resolve(root, '../release/preview.html')
-const logo = 'data:image/svg+xml;base64,' + (await readFile(resolve(root, 'public/mark.svg'))).toString('base64')
+const icon = async name => 'data:image/svg+xml;base64,' + (await readFile(resolve(root, 'public', name))).toString('base64')
+const logo = await icon('mark.svg')
+const grid = await icon('grid.svg')
 
 // Changes to the production UI should fail this build if a safety guard stops matching.
 function substitute(source, pattern, replacement) {
@@ -25,8 +27,10 @@ const offline = {
         return "export * from '../preview/mock.mjs'"
       case 'src/components/Brand.vue':
         return substitute(source, '/mark.svg', logo)
+      case 'src/state.ts':
+        return substitute(substitute(source, '/mark.svg', logo), '/grid.svg', grid)
       case 'src/Login.vue': {
-        const demo = substitute(source, 'id="login-username"', 'id="login-username" readonly')
+        const demo = substitute(substitute(source, '/grid.svg', grid), 'id="login-username"', 'id="login-username" readonly')
           .replace("const username = ref('')", "const username = ref('root')")
         return substitute(demo, 'id="login-password"', 'id="login-password" readonly')
           .replace("const password = ref('')", "const password = ref('demo')")
@@ -57,7 +61,7 @@ const licenses = output.find(x => x.fileName === 'web-licenses.md')
 if (scripts.length !== 1 || !css || !licenses || output.length !== 3)
   throw Error('Unexpected assets, preview must be self-contained')
 const script = scripts[0].code.replace(/<\/script/gi, '<\\/script')
-if (script.includes('/api/v1/') || script.includes('/mark.svg') || script.includes('navigator.clipboard') ||
+if (script.includes('/api/v1/') || script.includes('/mark.svg') || script.includes('/grid.svg') || script.includes('navigator.clipboard') ||
     !script.includes('dns.example.invalid') || /\bimport\s*\(/.test(script))
   throw Error('Demo is not isolated from production resources')
 const html = `<!doctype html>

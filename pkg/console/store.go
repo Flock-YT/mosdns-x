@@ -47,8 +47,9 @@ type credential struct {
 }
 
 type config struct {
-	Settings dnsstats.Settings
-	Users    map[string]credential
+	Settings     dnsstats.Settings
+	Users        map[string]credential
+	GenericLogin bool `json:",omitempty"`
 }
 
 type binding struct {

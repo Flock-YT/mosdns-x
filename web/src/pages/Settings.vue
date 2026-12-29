@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { Check, CircleAlert, Database, Link2, Trash2, CalendarClock, HardDrive, LockKeyhole } from '@lucide/vue'
-import { api, session, errorText, type Settings } from '../api'
-import { settings, summary, notify, hasDoH, serverName } from '../state'
+import { Check, CircleAlert, Database, Link2, Trash2, CalendarClock, HardDrive, LockKeyhole, PanelsTopLeft } from '@lucide/vue'
+import { api, session, errorText, type LoginSettings, type Settings } from '../api'
+import { settings, loginSettings, summary, notify, hasDoH, serverName } from '../state'
 import { listenerLabel, size } from '../format'
 import DialogBox from '../components/DialogBox.vue'
 import ClearDataDialog, { clearLabels, type ClearTarget } from '../components/ClearDataDialog.vue'
@@ -14,6 +14,21 @@ const clearTarget = ref<ClearTarget>()
 const confirmSave = ref(false)
 const error = ref('')
 const busy = ref(false)
+const savingLogin = ref(false)
+const loginError = ref('')
+async function toggleLogin() {
+  if (!loginSettings.value || savingLogin.value) return
+  const before = session.value
+  savingLogin.value = true
+  loginError.value = ''
+  try {
+    const saved = await api<LoginSettings>('settings/login', 'PUT', { generic: !loginSettings.value.generic })
+    if (session.value !== before) return
+    loginSettings.value = saved
+    notify(saved.generic ? '已开启登录页伪装。' : '已恢复原登录页。')
+  } catch (e) { loginError.value = errorText(e) }
+  finally { savingLogin.value = false }
+}
 const changed = computed(()=>draft.value.logDays!==settings.value!.logDays || draft.value.statsDays!==settings.value!.statsDays || draft.value.logEnabled!==settings.value!.logEnabled)
 const loss = computed(()=>{
   const parts = []
@@ -76,6 +91,16 @@ async function submit(){
           </div>
         </div>
       </form>
+      <section class="panel stack">
+        <div class="split">
+          <div class="row"><span class="tile"><PanelsTopLeft/></span><h2 id="login-style">登录页伪装</h2></div>
+          <button v-if="loginSettings" type="button" role="switch" aria-labelledby="login-style"
+            aria-describedby="login-style-help" :aria-checked="loginSettings.generic" :disabled="savingLogin"
+            @click="toggleLogin"><i/></button>
+        </div>
+        <p id="login-style-help">开启后，所有访客看到通用的「管理后台」登录页。切换后自动保存，已打开的登录页刷新后生效。</p>
+        <div v-if="loginError" class="notice danger" role="alert"><CircleAlert/>{{ loginError }}</div>
+      </section>
       <section class="panel stack">
         <div class="row"><span class="tile sand"><LockKeyhole/></span><h2>管理员账号</h2></div>
         <p>如需更改账号或密码，请修改主配置文件中的 <code>console</code> 设置并重启服务。重启后需重新登录。</p>

@@ -204,6 +204,50 @@ func TestSessionProtection(t *testing.T) {
 	anon.send(t, "POST", "login", `{"username":"root","password":"test console password"}`, 429)
 }
 
+func TestLoginAppearance(t *testing.T) {
+	c, dir := setup(t)
+	const path = "settings/login"
+	const on = `{"generic":true}`
+	const off = `{"generic":false}`
+	visitor := browser{handler: c, origin: localOrigin}
+	checkLoginPage := func(style string) {
+		t.Helper()
+		w := visitor.send(t, "GET", "session", "", 401)
+		require.JSONEq(t, `{"error":"请先登录"}`, w.Body.String())
+		require.Equal(t, style, w.Header().Get("X-Login-Style"))
+		require.Empty(t, w.Result().Cookies())
+	}
+	checkLoginPage("default")
+	visitor.send(t, "GET", path, "", 401)
+	visitor.send(t, "PUT", path, on, 401)
+	admin := login(t, c, testPassword)
+	other := login(t, c, testPassword)
+	admin.send(t, "PUT", path, on, 403, func(r *http.Request) { r.Header.Del("X-CSRF-Token") })
+	admin.send(t, "PUT", path, on, 403, func(r *http.Request) { r.Header.Del("Origin") })
+	for _, body := range []string{"{}", `{"generic":null}`, `{"generic":1}`, `{"generic":true,"logDays":1}`} {
+		admin.send(t, "PUT", path, body, 400)
+	}
+	require.JSONEq(t, off, admin.send(t, "GET", path, "", 200).Body.String())
+	require.JSONEq(t, on, admin.send(t, "PUT", path, on, 200).Body.String())
+	checkLoginPage("generic")
+	require.JSONEq(t, on, other.send(t, "GET", path, "", 200).Body.String())
+	require.Equal(t, "generic", other.send(t, "POST", "logout", "{}", 200).Header().Get("X-Login-Style"))
+	require.Equal(t, "generic", other.send(t, "GET", "users", "", 401).Header().Get("X-Login-Style"))
+	require.JSONEq(t, `{"logDays":7,"statsDays":30,"logEnabled":true}`, admin.send(t, "GET", "settings", "", 200).Body.String())
+	admin.send(t, "PUT", "settings", `{"logDays":8,"statsDays":30,"logEnabled":true}`, 200)
+	require.NoError(t, c.Close())
+
+	reopened, err := Open(dir, testURL, Credentials{Password: testPassword})
+	require.NoError(t, err)
+	defer reopened.Close()
+	visitor.handler = reopened
+	checkLoginPage("generic")
+	admin = login(t, reopened, testPassword)
+	require.JSONEq(t, off, admin.send(t, "PUT", path, off, 200).Body.String())
+	require.Equal(t, "default", admin.send(t, "POST", "logout", "{}", 200).Header().Get("X-Login-Style"))
+	checkLoginPage("default")
+}
+
 func TestReverseProxy(t *testing.T) {
 	c, _ := setup(t)
 	defer c.Close()
@@ -268,6 +312,8 @@ func TestStoreClosedOrDamaged(t *testing.T) {
 	b.send(t, "POST", "users/"+alice.ID+"/reset", "{}", 500)
 	b.send(t, "POST", "users", `{"name":"未保存的用户"}`, 500)
 	b.send(t, "PUT", "settings", `{"logDays":12,"statsDays":30,"logEnabled":false}`, 500)
+	b.send(t, "PUT", "settings/login", `{"generic":true}`, 500)
+	require.JSONEq(t, `{"generic":false}`, b.send(t, "GET", "settings/login", "", 200).Body.String())
 	require.NotContains(t, b.send(t, "GET", "users", "", 200).Body.String(), "未保存的用户")
 	require.JSONEq(t, `{"logDays":7,"statsDays":30,"logEnabled":true}`, b.send(t, "GET", "settings", "", 200).Body.String())
 	// Logging in to clear statistics must remain possible if the audit write fails.

@@ -70,6 +70,16 @@ func (c *Console) routes() {
 	add := func(method, path string, handler endpoint) {
 		c.router.HandleFunc(method+" "+apiPath+path, func(w http.ResponseWriter, r *http.Request) {
 			result, err := c.dispatch(&request{Request: r, w: w}, handler)
+			// The client needs the current login page before it renders a signed-out
+			// view, including when a session expires on an unrelated request.
+			var apiErr *apiError
+			if path == "session" || path == "logout" || (errors.As(err, &apiErr) && apiErr.status == http.StatusUnauthorized) {
+				style := "default"
+				if c.current.Load().GenericLogin {
+					style = "generic"
+				}
+				w.Header().Set("X-Login-Style", style)
+			}
 			reply(w, result, err)
 		})
 	}
@@ -84,6 +94,8 @@ func (c *Console) routes() {
 	add("DELETE", "users/{id}", c.editUser)
 	add("GET", "settings", c.settings)
 	add("PUT", "settings", c.settings)
+	add("GET", "settings/login", c.loginSettings)
+	add("PUT", "settings/login", c.loginSettings)
 	add("POST", "clear", c.clear)
 	add("GET", "audit", c.getAudit)
 	add("GET", "summary", c.usage)
