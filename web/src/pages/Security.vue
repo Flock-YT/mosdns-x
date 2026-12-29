@@ -2,7 +2,7 @@
 import { defineAsyncComponent, computed, ref, watch, onBeforeUnmount } from 'vue'
 import { ShieldCheck, ShieldX, TriangleAlert, ClipboardList, Activity, Globe2, Network } from '@lucide/vue'
 import { api, session, errorText, type Audit } from '../api'
-import { interval, summary, refreshVersion, hasDoH, servers } from '../state'
+import { interval, summary, refreshVersion, hasDoH, ipServer } from '../state'
 import { bucketBounds, num, stamp, span } from '../format'
 import Empty from '../components/Empty.vue'
 import ServerSelect from '../components/ServerSelect.vue'
@@ -10,7 +10,6 @@ import ClientIPs from '../components/ClientIPs.vue'
 
 const Trend = defineAsyncComponent(() => import('../components/Trend.vue'))
 const data = computed(()=>summary.value!)
-const ipServer = ref(servers.value.length === 1 ? servers.value[0].serverId : '')
 const hasPlainDNS = computed(() => session.value?.listeners.some(l =>
   l.service === 'dns' && ['UDP','TCP','DoT','DoQ'].includes(l.protocol || '')))
 const audit = ref<Audit[]>([])
