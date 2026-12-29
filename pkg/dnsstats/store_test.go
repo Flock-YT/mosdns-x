@@ -434,7 +434,8 @@ func TestLogDetailsMixedVersions(t *testing.T) {
 	current.Details = &LogDetails{
 		ClientIP: "192.0.2.7", IncomingECS: "192.0.2.0/24",
 		Forwarded: true, UpstreamECS: "2001:db8::/48",
-		Answers: []Answer{{Name: "mixed.example.", Type: "AAAA", Value: "2001:db8::3", TTL: 23}},
+		Upstreams: []string{"dns.example.org:443", "[2001:db8::9]:853"},
+		Answers:   []Answer{{Name: "mixed.example.", Type: "AAAA", Value: "2001:db8::3", TTL: 23}},
 	}
 	s.Record(current)
 	if err := s.Close(); err != nil {
@@ -448,6 +449,7 @@ func TestLogDetailsMixedVersions(t *testing.T) {
 	got := page.Items[0]
 	if got.LatencyMs != 1 || got.Details == nil || got.Details.ClientIP != current.Details.ClientIP ||
 		!got.Details.Forwarded || got.Details.UpstreamECS != current.Details.UpstreamECS ||
+		!slices.Equal(got.Details.Upstreams, current.Details.Upstreams) ||
 		!slices.Equal(got.Details.Answers, current.Details.Answers) {
 		t.Fatalf("lost details: %+v", got.Details)
 	}
@@ -469,7 +471,7 @@ func TestLogDetailsMixedVersions(t *testing.T) {
 			return err
 		}
 		data, err := os.ReadFile(path)
-		for _, private := range []string{current.Details.ClientIP, current.Details.IncomingECS, current.Details.UpstreamECS, current.Details.Answers[0].Value} {
+		for _, private := range []string{current.Details.ClientIP, current.Details.IncomingECS, current.Details.UpstreamECS, current.Details.Answers[0].Value, current.Details.Upstreams[0]} {
 			if bytes.Contains(data, []byte(private)) {
 				t.Errorf("log details present in aggregate file %s", path)
 			}

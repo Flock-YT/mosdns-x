@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { defineAsyncComponent, computed, ref, watch, onBeforeUnmount } from 'vue'
-import { ShieldCheck, ShieldX, TriangleAlert, ClipboardList, Activity } from '@lucide/vue'
+import { ShieldCheck, ShieldX, TriangleAlert, ClipboardList, Activity, Globe2 } from '@lucide/vue'
 import { api, errorText, type Audit } from '../api'
 import { interval, summary, refreshVersion } from '../state'
 import { bucketBounds, num, stamp, span } from '../format'
 import Empty from '../components/Empty.vue'
+import ClientIPs from '../components/ClientIPs.vue'
 
 const Trend = defineAsyncComponent(() => import('../components/Trend.vue'))
 const data = computed(()=>summary.value!)
@@ -42,6 +43,13 @@ onBeforeUnmount(()=>abort.abort())
       <h2 class="panel-title">授权拒绝趋势</h2>
       <Trend v-if="data.rejected" :data="data.trend" kind="rejected"/>
       <Empty v-else title="此时段没有授权拒绝" :icon="ShieldCheck"/>
+    </section>
+    <section class="panel">
+      <div class="split panel-title">
+        <div class="row"><Globe2/><h2>用户公网 IP</h2></div>
+        <small>已授权的 DoH 请求 · 不含内网地址</small>
+      </div>
+      <ClientIPs/>
     </section>
     <section class="panel">
       <div class="split panel-title">

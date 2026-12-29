@@ -87,7 +87,9 @@ func (s *Selector) Exec(ctx context.Context, qCtx *query_context.Context, next e
 	}
 
 	// start reference goroutine
-	qCtxRef := qCtx.Copy()
+	branches, finish := qCtx.ParallelCopies(2)
+	defer finish()
+	qCtxSub, qCtxRef := branches[0], branches[1]
 	var refQtype uint16
 	if qtype == dns.TypeA {
 		refQtype = dns.TypeAAAA
@@ -123,7 +125,6 @@ func (s *Selector) Exec(ctx context.Context, qCtx *query_context.Context, next e
 
 	// start original query goroutine
 	doneChan := make(chan error, 1)
-	qCtxSub := qCtx.Copy()
 	ctxSub, cancelSub := context.WithDeadline(context.Background(), ddl)
 	defer cancelSub()
 	go func() {

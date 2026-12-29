@@ -151,6 +151,10 @@ func (r *integrationResolver) Exec(_ context.Context, q *query_context.Context, 
 		return fmt.Errorf("missing user ID")
 	}
 	msg := new(dns.Msg).SetReply(q.Q())
+	if q.Q().Question[0].Name == "ok.example." && q.Trace != nil {
+		q.Trace.Forwarded = true
+		q.Trace.RecordUpstreams([]string{"dns.example:443", "[2001:db8::1]:53"})
+	}
 	if q.Q().Question[0].Name == "error.example." {
 		msg.Rcode = dns.RcodeServerFailure
 	}
@@ -372,6 +376,9 @@ func TestConsoleDoH(t *testing.T) {
 		require.Equal(t, "127.0.0.1", item.Details.ClientIP)
 		if item.Domain == "ok.example" {
 			require.Equal(t, "DoH3", item.Protocol)
+			require.Equal(t, []string{"dns.example:443", "[2001:db8::1]:53"}, item.Details.Upstreams)
+		} else {
+			require.Empty(t, item.Details.Upstreams)
 		}
 		if item.Domain == "docs.example" {
 			require.Equal(t, "DoH2", item.Protocol)
@@ -386,6 +393,12 @@ func TestConsoleDoH(t *testing.T) {
 		}
 	}
 	require.ElementsMatch(t, []string{"DoH2", "DoH2", "DoH2", "DoH3", "DoH3"}, protocols)
+	var public dnsstats.ClientIPPage
+	api("GET", "security/client-ips"+suffix, "", &public)
+	require.Equal(t, 2, public.Total)
+	for _, item := range public.Items {
+		require.Zero(t, item.Addresses, "loopback clients must not count as public")
+	}
 
 	// Neither DNS transport serves the dashboard or the management API.
 	for _, transport := range []*http.Client{h2, h3} {

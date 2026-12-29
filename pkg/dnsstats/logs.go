@@ -26,6 +26,7 @@ type LogDetails struct {
 	ClientIP    string   `json:"clientIp,omitempty"`
 	IncomingECS string   `json:"incomingEcs,omitempty"`
 	UpstreamECS string   `json:"upstreamEcs,omitempty"`
+	Upstreams   []string `json:"upstreams,omitempty"`
 	Forwarded   bool     `json:"forwarded,omitempty"`
 	CacheHit    bool     `json:"cacheHit"`
 	Answers     []Answer `json:"answers,omitempty"`
@@ -60,6 +61,9 @@ const logKeySize = 8 + 4 + 8
 const hasDetails uint64 = 1 << 63
 
 func writeLogs(b *bolt.Bucket, number uint32, events []record) error {
+	if err := indexClientIPs(b, events); err != nil {
+		return err
+	}
 	b.FillPercent = .9
 	for _, r := range events {
 		id, err := b.NextSequence()
@@ -116,6 +120,27 @@ func (e fields) matches(f filter) bool {
 type logEntry struct {
 	key  [logKeySize]byte
 	item LogItem
+}
+
+// Borrow the dimensions and raw detail block only for the current transaction.
+func splitLog(v []byte) (latency uint64, details, row []byte, err error) {
+	if len(v) < 8 {
+		return 0, nil, nil, errCorrupt
+	}
+	latency, row = binary.BigEndian.Uint64(v), v[8:]
+	if latency&hasDetails != 0 {
+		if len(row) < 4 {
+			return 0, nil, nil, errCorrupt
+		}
+		size := binary.BigEndian.Uint32(row)
+		row = row[4:]
+		if uint64(size) > uint64(len(row)) {
+			return 0, nil, nil, errCorrupt
+		}
+		details, row = row[:size], row[size:]
+		latency &^= hasDetails
+	}
+	return
 }
 
 // Logs returns newest first. The cursor is an exclusive upper bound, so
@@ -191,23 +216,12 @@ func (s *Store) LogsContext(ctx context.Context, from, to time.Time, userID, dom
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				if len(k) != logKeySize || len(v) < 8 {
+				if len(k) != logKeySize {
 					return errCorrupt
 				}
-				latency := binary.BigEndian.Uint64(v)
-				row := v[8:]
-				var details []byte
-				if latency&hasDetails != 0 {
-					if len(row) < 4 {
-						return errCorrupt
-					}
-					size := binary.BigEndian.Uint32(row)
-					row = row[4:]
-					if uint64(size) > uint64(len(row)) {
-						return errCorrupt
-					}
-					details, row = row[:size], row[size:]
-					latency &^= hasDetails
+				latency, details, row, err := splitLog(v)
+				if err != nil {
+					return err
 				}
 				e, err := readDimensions(row)
 				if err != nil {

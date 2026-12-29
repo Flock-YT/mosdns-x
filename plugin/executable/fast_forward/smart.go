@@ -226,6 +226,9 @@ func (f *fastForward) exchangeSmart(ctx context.Context, q *query_context.Contex
 	}
 	class := classifySmartQuery(q)
 	i := f.smart.selectOne(class)
+	if q.Trace != nil {
+		traceForward(q, f.logAddresses[i:i+1])
+	}
 	started := time.Now()
 	deadline, hasDeadline := ctx.Deadline()
 	short := hasDeadline && time.Until(deadline) < 250*time.Millisecond

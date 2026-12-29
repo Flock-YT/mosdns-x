@@ -80,10 +80,10 @@ printf 'MOSDNS_UID=%s\nMOSDNS_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 **使用已发布的镜像**时，选择包含 `hash-password` 的版本。v1.1.0 及更早版本请使用对应的旧版配置和文档。可在 [Releases](https://github.com/Flock-YT/mosdns-x/releases) 确认目标版本。将以下一行加入 `.env`，按需替换版本号，然后执行 `docker compose pull mosdns`。
 
 ```dotenv
-MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.2
+MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.3
 ```
 
-[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.2.2`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
+[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.2.3`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
 
 `latest` 跟随最高正式版。候选版必须指定完整版本号。为便于回滚，建议固定版本。仓库更新不会自动替换运行中的容器，升级请按[备份、升级与回滚](#备份升级与回滚)操作。
 
@@ -134,7 +134,7 @@ ssh -N -L 127.0.0.1:19090:127.0.0.1:9090 user@server
 
 ## 备份、升级与回滚
 
-从 v1.1.1、v1.2.0 或 v1.2.1 升级到 v1.2.2 可继续使用原数据目录，请先核对[端口配置](console.md#面板和-dns-端口)。回滚到 v1.1.1 时请恢复升级前的快照，旧版无法读取新版写入的查询明细。
+从 v1.1.1、v1.2.0、v1.2.1 或 v1.2.2 升级到 v1.2.3 可继续使用原数据目录，请先核对[端口配置](console.md#面板和-dns-端口)。回滚到 v1.1.1 时请恢复升级前的快照，旧版无法读取新版写入的查询明细。
 
 从数据库保存管理员密码的版本升级时，请在备份后按[控制台升级说明](console.md#配置与升级)配置账号与密码，使用新的空数据目录，重新添加用户并分发链接。新版不会迁移旧库。Compose 部署可在停机后将原 `runtime/console-data` 移至受保护的备份位置，再创建同名空目录并确认容器用户可写。
 

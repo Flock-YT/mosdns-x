@@ -5,6 +5,24 @@ import { bucketBounds, storageWarnings } from '../src/format.ts'
 import { session } from '../src/api.ts'
 import { api as preview } from '../preview/mock.mjs'
 
+test('public IP drilldown paginates without dropping or duplicating requests', async () => {
+  const end = Math.floor(Date.now()/1000)+60
+  const path = 'security/client-ips?from=' + (end-86400) + '&to=' + end
+  const users = await preview(path)
+  const first = users.items[0]
+  assert.equal(first.addresses, 23)
+  const ips = []
+  for (let page=1;page<=3;page++) {
+    const data = await preview(path + '&userId=' + first.userId + '&page=' + page)
+    assert.equal(data.total, first.addresses)
+    assert.equal(data.items.length, page === 3 ? 3 : 10)
+    ips.push(...data.items)
+  }
+  assert.equal(new Set(ips.map(i=>i.ip)).size, 23)
+  assert.equal(ips.reduce((n,i)=>n+i.requests,0), first.requests)
+  assert.ok(users.items.some(u=>!u.addresses))
+})
+
 test('security peaks, overview and trend tooltips use the next bucket or the selected end', () => {
   const points = [{time: 0}, {time: 600}, {time: 1200}]
   const range = {from: 60, to: 1380}

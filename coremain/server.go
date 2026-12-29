@@ -281,6 +281,7 @@ func (h lifecycleHandler) ServeDNS(ctx context.Context, msg *dns.Msg, meta *quer
 		e.Details.CacheHit = trace.CacheHit
 		e.Details.Forwarded = trace.Forwarded
 		e.Details.UpstreamECS = trace.UpstreamECS
+		e.Details.Upstreams = trace.Upstreams()
 		if err == nil && response != nil {
 			e.Details.Answers = logAnswers(response.Answer)
 		}

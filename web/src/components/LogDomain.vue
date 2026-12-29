@@ -2,7 +2,7 @@
 import { computed, ref, useId, watch } from 'vue'
 import { CircleHelp, CornerDownRight } from '@lucide/vue'
 import type { LogItem } from '../api'
-import { groupAnswers, logEcsRows } from '../logAnswers'
+import { groupAnswers, logEcsRows, logUpstreams } from '../logAnswers'
 
 const props = defineProps<{ row: LogItem }>()
 defineEmits<{ inspect: [] }>()
@@ -69,6 +69,10 @@ watch(open, (visible, _, cleanup) => {
               <span>{{ rowEcs.label }}</span>
               <code><small v-if="rowEcs.family">{{ rowEcs.family }}</small>{{ rowEcs.value }}</code>
             </template>
+            <span>转发到的上游</span>
+            <div class="upstreams">
+              <code v-for="addr in logUpstreams(row.details)" :key="addr">{{ addr }}</code>
+            </div>
           </div>
           <section v-if="records.chain.length">
             <b>CNAME 解析链</b>
@@ -113,6 +117,7 @@ watch(open, (visible, _, cleanup) => {
 .split {font-size:14px;margin-bottom:10px}
 .ecs {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 14px}
 .ecs span {color:var(--dim)}
+.upstreams {display:grid;gap:4px;grid-template-columns:minmax(0,1fr)}
 .ecs small {display:inline-block;margin-right:6px;padding:0 5px;border-radius:4px;background:var(--wash);color:var(--blue);font-size:11px}
 @media(max-width:420px){
   .ecs {grid-template-columns:minmax(0,1fr);gap:2px}

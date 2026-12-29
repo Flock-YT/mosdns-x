@@ -22,12 +22,16 @@ export type Summary = {
 export type LogAnswer = { name: string; type: string; value: string; ttl: number }
 export type LogItem = {
   details?: {
-    clientIp?: string; incomingEcs?: string; upstreamEcs?: string; forwarded?: boolean
+    clientIp?: string; incomingEcs?: string; upstreamEcs?: string; forwarded?: boolean; upstreams?: string[]
     cacheHit: boolean; answers?: LogAnswer[]
   }
   time: number; userId: string; domain: string; type: string; rcode: string; protocol: string; latencyMs: number
 }
 export type LogPage = { items: LogItem[]; nextCursor: string; storage: StorageHealth }
+export type ClientIPPage = {
+  items: { userId?: string; ip?: string; addresses: number; requests: number }[]
+  total: number; from: number; to: number; storage: StorageHealth
+}
 
 export const session = shallowRef<Session | null>(null)
 export const booting = ref(true)

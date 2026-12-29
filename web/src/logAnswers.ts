@@ -13,6 +13,10 @@ export function logEcsRows(details: NonNullable<LogItem['details']>) {
   return rows
 }
 
+export function logUpstreams(details: NonNullable<LogItem['details']>) {
+  return details.upstreams?.length ? details.upstreams : [details.forwarded ? '未记录' : '未转发']
+}
+
 const key = (name: string) => name.toLowerCase().replace(/\.$/, '')
 
 // The answer section isn't necessarily in CNAME order. Follow owner names

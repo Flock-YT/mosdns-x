@@ -58,13 +58,19 @@ for (let m=0;m<7*1440;m++){
     })
   }
 }
+// Use reserved documentation addresses to simulate public clients offline.
+function demoIP({userId,time}) {
+  const i = time % (userId === 'demo-0' ? 23 : 5)
+  return i % 2 ? '2001:db8:21:abcd::' + i : '192.0.2.' + (i+1)
+}
 function withDetails(row) {
   const { domain, type, rcode, time } = row
   const cacheHit = row.latencyMs < 2 && rcode === 'NOERROR'
   const ipv6 = time % 3 === 0
   const supplied = time % 2 === 0
   const details = {
-    clientIp: ipv6 ? '2001:db8:21:abcd::4' : '192.0.2.17',
+    clientIp: demoIP(row),
+    upstreams: cacheHit ? [] : time%2 ? ['dns.example.net:443（192.0.2.53:443）'] : ['192.0.2.53:53','[2001:db8::53]:853'],
     incomingEcs: supplied ? (ipv6 ? '2001:db8:21:abcd::/64' : '192.0.2.0/25') : '',
     upstreamEcs: cacheHit || time % 5 === 0 ? '' : (ipv6 ? '2001:db8:21:ab00::/56' : '198.51.100.0/24'),
     forwarded: !cacheHit, cacheHit,
@@ -80,7 +86,7 @@ function withDetails(row) {
   }
   return { ...row, details }
 }
-function query(params, logs) {
+function query(params, logs, clientIPs = false) {
   const from=+params.get('from'), to=+params.get('to')
   const user=params.get('userId'), domain=params.get('domain')?.toLowerCase()
   const type=params.get('type'), code=params.get('rcode')
@@ -89,6 +95,20 @@ function query(params, logs) {
   const rows=all.filter(e=>
     (!user || e.userId===user) && (!type || type===e.type) && (!code || code===e.rcode) &&
     (!domain || (domain.startsWith('=') ? e.domain===domain.slice(1) : e.domain.includes(domain))))
+  if(clientIPs) {
+    const byUser=new Map(users.map(u=>[u.id,new Map()]))
+    for(const row of rows) {
+      if(!byUser.has(row.userId)) byUser.set(row.userId,new Map())
+      const ips=byUser.get(row.userId), ip=demoIP(row)
+      ips.set(ip,(ips.get(ip)||0)+1)
+    }
+    const list=user ? [...(byUser.get(user)||[])].map(([ip,requests])=>({ip,requests,addresses:0}))
+      .sort((a,b)=>b.requests-a.requests||a.ip.localeCompare(b.ip))
+      : [...byUser].map(([userId,ips])=>({userId,addresses:ips.size,requests:[...ips.values()].reduce((a,b)=>a+b,0)}))
+      .sort((a,b)=>b.addresses-a.addresses||a.userId.localeCompare(b.userId))
+    const offset=(Number(params.get('page')||1)-1)*10
+    return {items:list.slice(offset,offset+10), total:list.length, from:Math.min(cutoff,to), to, storage}
+  }
   if(logs) {
     const i=Number(params.get('cursor'))||0
     return {items:rows.slice(i,i+50).map(withDetails), nextCursor:i+50<rows.length?String(i+50):'', storage}
@@ -133,6 +153,7 @@ export async function api(path,method='GET',body={}) {
   if(route==='login')return {publicURL,listeners,csrf:''}
   if(route==='logout')return {}
   if(route==='summary'||route==='logs')return query(new URLSearchParams(search),route==='logs')
+  if(route==='security/client-ips')return query(new URLSearchParams(search),true,true)
   if(route==='audit')return {entries:[...entries]}
   if(route==='settings'){
     if(method==='PUT'){

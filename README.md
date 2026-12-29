@@ -10,7 +10,7 @@
 ![运行概览，展示最近 24 小时查询趋势、峰值、用户与域名排行](docs/images/overview.png)
 
 <details>
-<summary>查看更多截图 · 流量分析、域名排行、用户管理、查询日志</summary>
+<summary>查看更多截图 · 流量分析、域名排行、用户管理、查询日志、安全监控</summary>
 
 所有截图均来自离线预览，使用模拟请求和示例域名。
 
@@ -20,7 +20,9 @@
 
 ![用户的查询次数、最近访问时间、启用状态与凭证管理](docs/images/users.png)
 
-![查询日志中的请求 IP、缓存命中、CNAME 链、ECS 和各记录的 TTL](docs/images/logs.png)
+![查询日志中的请求 IP、实际转发的上游、缓存命中、CNAME 链、ECS 和各记录的 TTL](docs/images/logs.png)
+
+![安全监控中各用户的公网 IP 数量和每个地址的请求数](docs/images/security.png)
 
 </details>
 
@@ -32,7 +34,7 @@
 | --- | --- | --- |
 | 常规 DNS 转发 | 插件流水线，支持 UDP、TCP、DoT、DoQ、DoH 和 DoH3 | 省略 `console` 时保留原监听方式 |
 | 多用户接入 | 通过配置和插件设置规则 | 可选单管理员控制台，按专属链接识别用户，可自定义、更换或复制链接，也可停用或删除用户 |
-| 排查异常流量 | 日志、指标及查询统计插件 | 内置趋势、热力图、失败排行、按用户和域名联动查询、管理审计 |
+| 排查异常流量 | 日志、指标及查询统计插件 | 内置趋势、热力图、失败排行、按用户和域名联动查询、上游转发详情、各用户公网 IP 统计、管理审计 |
 | 数据保留 | 按日志和插件配置管理 | 可单独关闭查询明细，网页调整明细与汇总保留期，默认 7 天和 30 天 |
 | 转发与缓存 | 并行转发与缓存插件 | 增加智能上游选择、分支负载调度、活跃缓存续期和 ECS 缓存 |
 | 规则维护 | 既有配置与匹配机制 | 增加参数展开、请求标签、IP 信息标记、热门域名记录 |
@@ -75,18 +77,18 @@ cp docs/console.yaml private.yaml
 [Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 [GHCR](https://github.com/Flock-YT/mosdns-x/pkgs/container/mosdns-x) 提供相同的 Linux amd64、arm64 镜像。可直接下载正式版并检查版本。
 
 ```sh
-docker pull flockyt/mosdns-x:v1.2.2
-docker run --rm flockyt/mosdns-x:v1.2.2 version
+docker pull flockyt/mosdns-x:v1.2.3
+docker run --rm flockyt/mosdns-x:v1.2.3 version
 ```
 
-也可使用 `ghcr.io/flock-yt/mosdns-x:v1.2.2`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
+也可使用 `ghcr.io/flock-yt/mosdns-x:v1.2.3`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
 
 ### Linux Docker Compose
 
-在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.2.2 镜像。
+在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.2.3 镜像。
 
 ```sh
-export MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.2
+export MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.3
 docker compose pull mosdns
 docker compose run --rm --pull never mosdns hash-password
 # 将完整输出填入 runtime/config.yaml 的 console.password_hash

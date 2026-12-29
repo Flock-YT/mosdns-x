@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,6 +55,7 @@ type fastForward struct {
 
 	upstreamWrappers []bundled_upstream.Upstream
 	upstreamsCloser  []io.Closer
+	logAddresses     []string
 }
 
 type Args struct {
@@ -110,6 +112,10 @@ func newFastForward(bp *coremain.BP, args *Args) (*fastForward, error) {
 	for i, c := range args.Upstream {
 		if len(c.Addr) == 0 {
 			return nil, errors.New("missing server addr")
+		}
+		address := upstream.LogAddress(c.Addr, c.DialAddr)
+		if args.Mode == "smart" || !slices.Contains(f.logAddresses, address) {
+			f.logAddresses = append(f.logAddresses, address)
 		}
 
 		if strings.HasPrefix(c.Addr, "udpme://") {
@@ -197,14 +203,13 @@ func (f *fastForward) Exec(ctx context.Context, qCtx *query_context.Context, nex
 }
 
 func (f *fastForward) exec(ctx context.Context, qCtx *query_context.Context) (err error) {
-	if qCtx.Trace != nil && ctx.Err() == nil {
-		qCtx.Trace.Forwarded = true
-		qCtx.Trace.UpstreamECS = dnsutils.ECSPrefix(qCtx.Q())
-	}
 	var r *dns.Msg
 	if f.smart != nil {
 		r, err = f.exchangeSmart(ctx, qCtx)
 	} else {
+		if qCtx.Trace != nil && ctx.Err() == nil {
+			traceForward(qCtx, f.logAddresses)
+		}
 		r, err = bundled_upstream.ExchangeParallel(ctx, qCtx, f.upstreamWrappers, f.L())
 	}
 	if err != nil {
@@ -212,6 +217,12 @@ func (f *fastForward) exec(ctx context.Context, qCtx *query_context.Context) (er
 	}
 	qCtx.SetResponse(r)
 	return nil
+}
+
+func traceForward(q *query_context.Context, addresses []string) {
+	q.Trace.Forwarded = true
+	q.Trace.UpstreamECS = dnsutils.ECSPrefix(q.Q())
+	q.Trace.RecordUpstreams(addresses)
 }
 
 func (f *fastForward) Close() error { return f.Shutdown() }

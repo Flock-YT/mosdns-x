@@ -171,7 +171,7 @@ func TestSessionProtection(t *testing.T) {
 	c, _ := setup(t)
 	defer c.Close()
 	anon := browser{handler: c, origin: localOrigin}
-	for _, path := range []string{"users", "audit", "settings", "session", "summary", "logs"} {
+	for _, path := range []string{"users", "audit", "settings", "session", "summary", "logs", "security/client-ips"} {
 		anon.send(t, "GET", path, "", 401)
 	}
 	anon.send(t, "POST", "login", "{}", 403, func(r *http.Request) { r.Header.Del("Origin") })
@@ -342,9 +342,10 @@ func TestStatisticsEndpoints(t *testing.T) {
 	b.send(t, "GET", "summary?from=111&to=111", "", 400)
 	b.send(t, "GET", "logs?from=1&to=20&limit=201", "", 400)
 	b.send(t, "GET", "logs?from=1&to=20&cursor=bad", "", 400)
+	b.send(t, "GET", "security/client-ips?from=1&to=20&page=0", "", 400)
 	start := time.Now().Truncate(time.Hour)
 	params := fmt.Sprintf("?from=%d&to=%d", start.Unix(), start.Add(time.Hour).Unix())
-	c.Stats().Record(dnsstats.Event{Time: start.Add(time.Second), UserID: "user", Type: "A", RCode: "NOERROR", Domain: "example.test", Protocol: "DoH"})
+	c.Stats().Record(dnsstats.Event{Time: start.Add(time.Second), UserID: "user", Type: "A", RCode: "NOERROR", Domain: "example.test", Protocol: "DoH", Details: &dnsstats.LogDetails{ClientIP: "8.8.4.4"}})
 	settings := `{"logDays":1,"statsDays":60,"logEnabled":false,"confirm":true}`
 	b.send(t, "PUT", "settings", settings, 200)
 	c.Stats().Record(dnsstats.Event{Time: start.Add(2 * time.Second), UserID: "user", Type: "A", RCode: "NOERROR", Domain: "example.test", Protocol: "DoH"})
@@ -354,9 +355,14 @@ func TestStatisticsEndpoints(t *testing.T) {
 	require.Equal(t, 2, result.Total)
 	logs := b.send(t, "GET", "logs"+params+"&type=A&rcode=NOERROR", "", 200)
 	require.Equal(t, 1, strings.Count(logs.Body.String(), "example.test"))
+	ips := "security/client-ips" + params
+	require.Contains(t, b.send(t, "GET", ips, "", 200).Body.String(), `"addresses":1`)
+	require.NotContains(t, b.send(t, "GET", ips, "", 200).Body.String(), "8.8.4.4")
+	require.Contains(t, b.send(t, "GET", ips+"&userId=user", "", 200).Body.String(), "8.8.4.4")
 	b.send(t, "POST", "clear", `{"target":"all"}`, 400)
 	b.send(t, "POST", "clear", `{"target":"logs","confirm":true}`, 200)
 	require.NotContains(t, b.send(t, "GET", "logs"+params, "", 200).Body.String(), "example.test")
+	require.NotContains(t, b.send(t, "GET", ips+"&userId=user", "", 200).Body.String(), "8.8.4.4")
 	require.Contains(t, b.send(t, "GET", "summary"+params, "", 200).Body.String(), "example.test")
 	require.NoError(t, c.Close())
 	c, err := Open(dir, testURL, Credentials{Password: testPassword})

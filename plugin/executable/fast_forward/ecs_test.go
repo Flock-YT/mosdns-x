@@ -45,6 +45,7 @@ func TestForwardTraceMatchesUpstreamECS(t *testing.T) {
 	require.Equal(t, "192.0.2.128/25", dnsutils.ECSPrefix(qCtx.OriginalQuery()))
 	require.Equal(t, "2001:db8:1234:ab00::/56", <-received)
 	require.True(t, qCtx.Trace.Forwarded)
+	require.Equal(t, []string{conn.LocalAddr().String()}, qCtx.Trace.Upstreams())
 	require.Equal(t, "2001:db8:1234:ab00::/56", qCtx.Trace.UpstreamECS)
 
 	// A later forward without ECS must replace the previous trace.

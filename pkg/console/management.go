@@ -264,6 +264,25 @@ func (c *Console) usage(r *request) (any, error) {
 	}
 	from, to := time.Unix(first, 0), time.Unix(last, 0)
 	id, domain := params.Get("userId"), params.Get("domain")
+	if r.Pattern == "GET "+apiPath+"security/client-ips" {
+		page := 1
+		if params.Has("page") {
+			n, err := strconv.Atoi(params.Get("page"))
+			if err != nil || n < 1 {
+				return nil, invalid("请选择有效的页码")
+			}
+			page = n
+		}
+		var ids []string
+		if id == "" {
+			for uid := range c.current.Load().Users {
+				ids = append(ids, uid)
+			}
+		}
+		result, err := c.stats.ClientIPsContext(r.Context(), from, to, id, page, ids)
+		c.auditHealth(&result.Storage)
+		return result, err
+	}
 	if r.Pattern == "GET "+apiPath+"summary" {
 		summary, err := c.stats.SummaryContext(r.Context(), from, to, id, domain)
 		c.auditHealth(&summary.Storage)

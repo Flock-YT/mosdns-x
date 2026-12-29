@@ -145,9 +145,9 @@ func NewUpstream(addr string, opt *Opt) (Upstream, error) {
 		return nil, err
 	}
 
+	dialAddr := getDialAddrWithPort(addrURL.Host, opt.DialAddr, defaultPort(addrURL.Scheme))
 	switch addrURL.Scheme {
 	case "", "udp":
-		dialAddr := getDialAddrWithPort(addrURL.Host, opt.DialAddr, 53)
 		tto := transport.Opts{
 			Logger: opt.Logger,
 			DialFunc: func(ctx context.Context) (net.Conn, error) {
@@ -164,7 +164,6 @@ func NewUpstream(addr string, opt *Opt) (Upstream, error) {
 			return d.DialContext(ctx, "udp", dialAddr)
 		}, tt)
 	case "tcp":
-		dialAddr := getDialAddrWithPort(addrURL.Host, opt.DialAddr, 53)
 		to := transport.Opts{
 			Logger: opt.Logger,
 			DialFunc: func(ctx context.Context) (net.Conn, error) {
@@ -179,7 +178,6 @@ func NewUpstream(addr string, opt *Opt) (Upstream, error) {
 		return transport.NewTransport(to)
 	case "dot", "tls":
 		tlsConfig := createETLSConfig(opt, "dot", tryRemovePort(addrURL.Host))
-		dialAddr := getDialAddrWithPort(addrURL.Host, opt.DialAddr, 853)
 		to := transport.Opts{
 			Logger: opt.Logger,
 			DialFunc: func(ctx context.Context) (net.Conn, error) {
@@ -207,7 +205,6 @@ func NewUpstream(addr string, opt *Opt) (Upstream, error) {
 		if opt.IdleTimeout > 0 {
 			idleConnTimeout = opt.IdleTimeout
 		}
-		dialAddr := getDialAddrWithPort(addrURL.Host, opt.DialAddr, 853)
 		quicConfig := &quic.Config{
 			TokenStore:                     quic.NewLRUTokenStore(1, 10),
 			InitialStreamReceiveWindow:     4 * 1024,
@@ -238,7 +235,6 @@ func NewUpstream(addr string, opt *Opt) (Upstream, error) {
 		if opt.IdleTimeout > 0 {
 			idleConnTimeout = opt.IdleTimeout
 		}
-		dialAddr := getDialAddrWithPort(addrURL.Host, opt.DialAddr, 80)
 		return doh.NewUpstream(addrURL, &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return d.DialContext(ctx, "tcp", dialAddr)
@@ -251,7 +247,6 @@ func NewUpstream(addr string, opt *Opt) (Upstream, error) {
 			idleConnTimeout = opt.IdleTimeout
 		}
 		addrURL.Scheme = "https"
-		dialAddr := getDialAddrWithPort(addrURL.Host, opt.DialAddr, 443)
 		tlsConfig := createETLSConfig(opt, "h2", addrURL.Hostname())
 		return doh.NewUpstream(addrURL, &http.Transport{
 			DialTLSContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -275,7 +270,6 @@ func NewUpstream(addr string, opt *Opt) (Upstream, error) {
 			idleConnTimeout = opt.IdleTimeout
 		}
 		addrURL.Scheme = "https"
-		dialAddr := getDialAddrWithPort(addrURL.Host, opt.DialAddr, 443)
 		return doh3.NewUpstream(addrURL, &http3.Transport{
 			TLSClientConfig: createTLSConfig(opt, "h3", addrURL.Hostname()),
 			QUICConfig: &quic.Config{
@@ -326,6 +320,39 @@ func createETLSConfig(opt *Opt, alpn string, serverName string) *eTLS.Config {
 		ClientSessionCache: eTLS.NewLRUClientSessionCache(64),
 	}
 	return config
+}
+
+func defaultPort(scheme string) int {
+	switch scheme {
+	case "dot", "tls", "doq", "quic":
+		return 853
+	case "http":
+		return 80
+	case "https", "h2", "doh", "h3", "doh3":
+		return 443
+	default:
+		return 53
+	}
+}
+
+// LogAddress never falls back to the raw URL. Both userinfo and the DoH
+// request target can contain credentials.
+func LogAddress(addr, dial string) string {
+	if !strings.Contains(addr, "://") {
+		addr = "udp://" + addr
+	}
+	u, err := url.Parse(addr)
+	if err != nil || u.Hostname() == "" {
+		return "未记录"
+	}
+	port := defaultPort(u.Scheme)
+	target := getDialAddrWithPort(u.Host, "", port)
+	if dial != "" && u.Scheme != "udpme" && !strings.ContainsAny(dial, "/?#@%\\") {
+		if dest := getDialAddrWithPort("", dial, port); dest != target {
+			return target + "（" + dest + "）"
+		}
+	}
+	return target
 }
 
 func getDialAddrWithPort(host, dialAddr string, defaultPort int) string {

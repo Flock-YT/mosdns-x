@@ -86,6 +86,7 @@ func (c *Console) routes() {
 	add("GET", "audit", c.getAudit)
 	add("GET", "summary", c.usage)
 	add("GET", "logs", c.usage)
+	add("GET", "security/client-ips", c.usage)
 	c.router.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, &apiError{404, "未找到该接口"})
 	})

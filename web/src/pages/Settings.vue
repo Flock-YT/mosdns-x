@@ -56,8 +56,8 @@ async function submit(){
           <b>记录查询明细</b>
           <button type="button" role="switch" aria-label="记录查询明细" :aria-checked="draft.logEnabled" @click="draft.logEnabled=!draft.logEnabled"><i/></button>
         </div>
-        <small v-if="draft.logEnabled">明细包含请求 IP、传入 ECS、转发到上游的 ECS、应答记录及缓存命中状态。</small>
-        <div v-else class="notice">已有明细保留至到期，汇总统计继续更新。</div>
+        <small>明细包含请求 IP、传入和转发的 ECS、上游地址、应答记录及缓存命中状态。安全监控中的用户公网 IP 统计随明细保留和清除。</small>
+        <div v-if="!draft.logEnabled" class="notice">已有明细保留至到期，汇总统计继续更新。</div>
         <div>
           <label for="detail-days">查询明细保留天数</label>
           <input id="detail-days" v-model.number="draft.logDays" type="number" min="1" max="365" required/>

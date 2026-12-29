@@ -89,11 +89,13 @@ func (p *ParallelNode) exec(ctx context.Context, qCtx *query_context.Context) er
 
 	t := len(p.s)
 	c := make(chan *parallelECSResult, len(p.s)) // use buf chan to avoid blocking.
+	branches, finish := qCtx.ParallelCopies(t)
+	defer finish()
 
 	for i, n := range p.s {
 		i := i
 		n := n
-		qCtxCopy := qCtx.Copy()
+		qCtxCopy := branches[i]
 
 		var pCtx context.Context
 		var cancel func()

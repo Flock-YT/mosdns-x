@@ -205,7 +205,9 @@ func (f *FallbackNode) doFastFallback(ctx context.Context, qCtx *query_context.C
 	c := make(chan *parallelECSResult, 2)
 	primFailed := make(chan struct{}) // will be closed if primary returns an error.
 	primDone := make(chan struct{})
-	qCtxP := qCtx.Copy()
+	branches, finish := qCtx.ParallelCopies(2)
+	defer finish()
+	qCtxP, qCtxS := branches[0], branches[1]
 	go func() {
 		cCtx, cancel := makeDdlCtx(ctx, defaultParallelTimeout)
 		defer cancel()
@@ -222,7 +224,6 @@ func (f *FallbackNode) doFastFallback(ctx context.Context, qCtx *query_context.C
 		}
 	}()
 
-	qCtxS := qCtx.Copy()
 	go func() {
 		timer := pool.GetTimer(f.fastFallbackDuration)
 		defer pool.ReleaseTimer(timer)
@@ -270,7 +271,9 @@ func (f *FallbackNode) doSecondary(ctx context.Context, qCtx *query_context.Cont
 func (f *FallbackNode) doFallback(ctx context.Context, qCtx *query_context.Context) error {
 	c := make(chan *parallelECSResult, 2) // buf size is 2, avoid blocking.
 
-	qCtxP := qCtx.Copy()
+	branches, finish := qCtx.ParallelCopies(2)
+	defer finish()
+	qCtxP, qCtxS := branches[0], branches[1]
 	go func() {
 		cCtx, cancel := makeDdlCtx(ctx, defaultParallelTimeout)
 		defer cancel()
@@ -282,7 +285,6 @@ func (f *FallbackNode) doFallback(ctx context.Context, qCtx *query_context.Conte
 		}
 	}()
 
-	qCtxS := qCtx.Copy()
 	go func() {
 		cCtx, cancel := makeDdlCtx(ctx, defaultParallelTimeout)
 		defer cancel()

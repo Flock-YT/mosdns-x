@@ -253,9 +253,23 @@ func (d *domainRanker) finish(s *Summary) error {
 		}
 		return nil
 	}
+	return d.forEach(false, take)
+}
+
+// forEach emits each distinct key once. Sorted traversal also supports
+// grouping client IPs by user and streaming arbitrary pages in bounded memory.
+func (d *domainRanker) forEach(sorted bool, take func([]byte, uint64, uint64) error) error {
 	if d.file == nil {
+		if sorted {
+			slices.SortFunc(d.rows, func(a, b domainCount) int { return bytes.Compare(d.name(a), d.name(b)) })
+		}
 		for _, row := range d.rows {
-			take(d.name(row), row.queries, row.failures)
+			if err := d.ctx.Err(); err != nil {
+				return err
+			}
+			if err := take(d.name(row), row.queries, row.failures); err != nil {
+				return err
+			}
 		}
 		return nil
 	}

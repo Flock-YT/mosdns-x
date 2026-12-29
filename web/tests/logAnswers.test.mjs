@@ -1,6 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { groupAnswers, logEcsRows } from '../src/logAnswers.ts'
+import { groupAnswers, logEcsRows, logUpstreams } from '../src/logAnswers.ts'
+
+test('upstream list distinguishes cache, older logs, and parallel dispatches', () => {
+  assert.deepEqual(logUpstreams({cacheHit:true}), ['未转发'])
+  assert.deepEqual(logUpstreams({forwarded:true}), ['未记录'])
+  const upstreams = ['dns.example.com:443', '[2001:db8::1]:53']
+  assert.deepEqual(logUpstreams({forwarded:true,upstreams}), upstreams)
+  assert.deepEqual(logUpstreams({cacheHit:true,upstreams}), upstreams)
+})
 
 test('omit missing incoming ECS even with a client IP and a plugin-added upstream prefix', () => {
   const details = { clientIp: '192.0.2.17', forwarded: true, upstreamEcs: '2001:db8::/56' }

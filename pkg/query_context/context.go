@@ -98,12 +98,75 @@ func (m *RequestMeta) GetServerName() string {
 	return m.serverName
 }
 
-// ResponseTrace follows the selected response, independently of speculative
-// branches and background cache refreshes. Only enabled for query logging.
+// ResponseTrace tracks the selected response's ECS and cache status, plus
+// the upstreams dispatched by concurrent branches. Excludes background refreshes.
 type ResponseTrace struct {
 	Forwarded   bool
 	UpstreamECS string
 	CacheHit    bool
+	upstreams   []string
+	report      func([]string)
+}
+
+// RecordUpstreams replaces the previous serial hop. The supplied slice is
+// immutable and may be shared with other queries using the same forwarder.
+func (t *ResponseTrace) RecordUpstreams(addresses []string) {
+	t.upstreams = addresses
+	if t.report != nil {
+		t.report(addresses)
+	}
+}
+
+func (t *ResponseTrace) Upstreams() []string { return slices.Clone(t.upstreams) }
+
+// ParallelCopies records dispatches before the branches finish. The winning
+// response still owns ECS and cache status. Closing the group freezes the
+// snapshot without waiting for slow or deferred branches.
+func (ctx *Context) ParallelCopies(n int) ([]*Context, func()) {
+	branches := make([]*Context, n)
+	for i := range branches {
+		branches[i] = ctx.Copy()
+	}
+	if ctx.Trace == nil {
+		return branches, func() {}
+	}
+	parent := ctx.Trace.report
+	var mu sync.Mutex
+	slots := make([][]string, n)
+	merge := func() []string {
+		var merged []string
+		for _, group := range slots {
+			for _, addr := range group {
+				if !slices.Contains(merged, addr) {
+					merged = append(merged, addr)
+				}
+			}
+		}
+		return merged
+	}
+	for i, branch := range branches {
+		branch.Trace.report = func(addresses []string) {
+			mu.Lock()
+			defer mu.Unlock()
+			if slots == nil {
+				return
+			}
+			slots[i] = addresses
+			// A nested group can still be running when its parent returns.
+			if parent != nil {
+				parent(merge())
+			}
+		}
+	}
+	return branches, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if merged := merge(); len(merged) > 0 {
+			ctx.Trace.upstreams = merged
+		}
+		slots = nil
+		ctx.Trace.report = parent
+	}
 }
 
 // Context is a query context that pass through plugins
