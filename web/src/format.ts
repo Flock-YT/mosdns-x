@@ -1,4 +1,10 @@
-import type { Point, StorageHealth } from './api'
+import type { Listener, Point, StorageHealth } from './api'
+
+export function listenerLabel({ service, network, reverseProxy }: Listener) {
+  if (service === 'panel') return reverseProxy ? 'Web 面板（HTTP 回源）' : 'Web 面板'
+  if (reverseProxy) return 'DNS 查询（HTTP 回源）'
+  return network === 'udp' || network === 'unixgram' ? 'DNS 查询（DoH3）' : 'DNS 查询（DoH2）'
+}
 
 export function num(n: number) { return n.toLocaleString('zh-CN') }
 export function short(n: number) {

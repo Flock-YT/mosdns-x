@@ -160,6 +160,9 @@ func loadConfig(filePath string) (*Config, string, error) {
 			}
 		}
 	}
+	if err := checkProxyInput(v); err != nil {
+		return nil, "", err
+	}
 	settings, err := config_expand.ExpandConfig(v.AllSettings())
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to expand config parameters: %w", err)

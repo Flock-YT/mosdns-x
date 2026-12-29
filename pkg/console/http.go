@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pmkol/mosdns-x/pkg/reverseproxy"
 )
 
 const (
@@ -115,8 +117,8 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.router.ServeHTTP(w, r)
 }
 
-// Direct management is local only. A loopback reverse proxy must preserve Host
-// and replace (not append to) X-Forwarded-Proto with its external scheme.
+// Explicit proxy listeners have already checked the peer and scheme for the
+// whole site. The original local-only listener keeps its loopback behavior.
 func requestOrigin(r *http.Request) string {
 	host := r.Host
 	if name, _, err := net.SplitHostPort(host); err == nil {
@@ -124,7 +126,7 @@ func requestOrigin(r *http.Request) string {
 	}
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
 	localProxy := err == nil && peer.Addr().Unmap().IsLoopback()
-	if r.TLS != nil || (localProxy && r.Header.Get("X-Forwarded-Proto") == "https") {
+	if reverseproxy.VerifiedHTTPS(r) || r.TLS != nil || (localProxy && r.Header.Get("X-Forwarded-Proto") == "https") {
 		return "https://" + r.Host
 	}
 	addr, _ := netip.ParseAddr(strings.Trim(host, "[]"))

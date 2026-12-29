@@ -1,9 +1,23 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
-import { bucketBounds, storageWarnings } from '../src/format.ts'
+import { bucketBounds, listenerLabel, storageWarnings } from '../src/format.ts'
 import { session } from '../src/api.ts'
 import { api as preview } from '../preview/mock.mjs'
+
+test('listener labels distinguish HTTP proxy backends from direct DoH listeners on the same transport', () => {
+  for (const network of ['tcp', 'unix']) {
+    const panel = { service: 'panel', network }
+    const dns = { service: 'dns', network }
+    assert.equal(listenerLabel(panel), 'Web 面板')
+    assert.equal(listenerLabel({ ...panel, reverseProxy: true }), 'Web 面板（HTTP 回源）')
+    assert.equal(listenerLabel(dns), 'DNS 查询（DoH2）')
+    assert.equal(listenerLabel({ ...dns, reverseProxy: true }), 'DNS 查询（HTTP 回源）')
+  }
+  for (const network of ['udp', 'unixgram']) {
+    assert.equal(listenerLabel({ service: 'dns', network }), 'DNS 查询（DoH3）')
+  }
+})
 
 test('public IP drilldown paginates without dropping or duplicating requests', async () => {
   const end = Math.floor(Date.now()/1000)+60

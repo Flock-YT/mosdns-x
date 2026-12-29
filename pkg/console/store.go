@@ -65,9 +65,10 @@ type snapshot struct {
 
 // Listener contains only the binding information shown to an administrator.
 type Listener struct {
-	Service string `json:"service"`
-	Network string `json:"network"`
-	Addr    string `json:"addr"`
+	Service      string `json:"service"`
+	Network      string `json:"network"`
+	Addr         string `json:"addr"`
+	ReverseProxy bool   `json:"reverseProxy,omitempty"`
 }
 
 type Console struct {

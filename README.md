@@ -58,7 +58,9 @@ cd mosdns-x
 
 **使用 Web 控制台** 时，从 v1.1.1 或 v1.2.0 升级可沿用数据目录，请先核对面板和 DNS 端口。从 v1.1.0 及更早版本升级需[备份并准备空数据目录](docs/console.md#配置与升级)。
 
-先准备域名、可信证书与私钥。复制示例，修改 `console.public_url`、证书路径、监听端口与上游。示例中 Web 面板和管理 API 只监听 `127.0.0.1:9090`，对外仅开放 DNS 查询的 `8443/TCP`（DoH2）和 `8443/UDP`（DoH3）。面板端口须与 DNS 监听端口、DNS 对外端口分开，登录后可在「系统设置」中核对。
+**由 Caddy 或 Nginx 管理证书**时，参见[可信反向代理配置](docs/console.md#proxy)。代理对外提供 HTTPS，面板和 DNS 可分别通过回环地址、[Docker 私网](docs/deployment.md#proxy-docker)或 Unix 套接字接收 HTTP 请求。所有 DNS 入口都采用该模式时，mosdns-x 无需挂载证书和私钥，仍会逐次校验 Token。v1.2.3 不支持该模式。
+
+**由 mosdns-x 直接提供 DoH** 时，先准备域名、可信证书与私钥。复制示例，修改 `console.public_url`、证书路径、监听端口与上游。示例中 Web 面板和管理 API 只监听 `127.0.0.1:9090`，对外仅开放 DNS 查询的 `8443/TCP`（DoH2）和 `8443/UDP`（DoH3）。面板端口须与 DNS 监听端口、DNS 对外端口分开，登录后可在「系统设置」中核对。
 
 ```sh
 umask 077

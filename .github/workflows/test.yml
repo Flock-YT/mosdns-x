@@ -51,7 +51,7 @@ jobs:
           python3 -m unittest discover -s scripts
           go vet ./...
           go test ./...
-          go test -race ./coremain ./pkg/console ./pkg/dnsstats ./pkg/server/http_handler
+          go test -race ./coremain ./pkg/console ./pkg/dnsstats ./pkg/reverseproxy ./pkg/server ./pkg/server/http_handler
       - name: Test Docker and Compose
         run: |
           docker compose config -q

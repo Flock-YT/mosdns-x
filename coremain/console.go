@@ -19,6 +19,7 @@ import (
 
 	"github.com/pmkol/mosdns-x/pkg/console"
 	"github.com/pmkol/mosdns-x/pkg/dnsstats"
+	"github.com/pmkol/mosdns-x/pkg/reverseproxy"
 	"github.com/pmkol/mosdns-x/web"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
@@ -35,7 +36,7 @@ func loopbackPort(addr string) uint16 {
 
 func (l *ServerListenerConfig) consoleNetwork() string {
 	switch l.Protocol {
-	case "doh", "https":
+	case "doh", "https", "http":
 		if l.UnixDomainSocket {
 			return "unix"
 		}
@@ -50,22 +51,109 @@ func (l *ServerListenerConfig) consoleNetwork() string {
 	}
 }
 
+func (c *ConsoleConfig) panelPort(sockets socketPaths) (uint16, error) {
+	if c.ReverseProxy == nil {
+		port := loopbackPort(c.Listen)
+		if c.UnixDomainSocket || port == 0 {
+			return 0, errors.New("console.listen must be a loopback IP and port")
+		}
+		return port, nil
+	}
+	if c.ReverseProxy.ClientProtocolHeader != "" {
+		return 0, errors.New("console.reverse_proxy.client_protocol_header is only valid for DNS")
+	}
+	if err := c.ReverseProxy.Validate(c.UnixDomainSocket, ""); err != nil {
+		return 0, fmt.Errorf("console.reverse_proxy: %w", err)
+	}
+	if c.UnixDomainSocket {
+		return 0, sockets.add("console.listen", c.Listen, true)
+	}
+	port, err := proxyPort(c.Listen)
+	if err != nil {
+		return 0, fmt.Errorf("console.listen: %w", err)
+	}
+	return port, nil
+}
+
+func (l *ServerListenerConfig) validateConsoleListener(prefix, base string, panelPort uint16, sockets socketPaths) error {
+	if l == nil {
+		return fmt.Errorf("%s: empty listener", prefix)
+	}
+	if proxy := l.ReverseProxy; proxy != nil {
+		if l.Protocol != "http" {
+			return fmt.Errorf("%s.reverse_proxy requires protocol http", prefix)
+		}
+		if l.Cert != "" || l.Key != "" || l.KernelTX || l.KernelRX || l.ProxyProtocol {
+			return fmt.Errorf("%s.reverse_proxy cannot use cert, key, kernel TLS or proxy_protocol", prefix)
+		}
+		if err := proxy.Validate(l.UnixDomainSocket, l.GetUserIPFromHeader); err != nil {
+			return fmt.Errorf("%s.reverse_proxy: %w", prefix, err)
+		}
+	} else {
+		if l.Protocol == "http" {
+			return fmt.Errorf("%s: console requires reverse_proxy for http", prefix)
+		}
+		if l.consoleNetwork() == "" {
+			return fmt.Errorf("%s: console requires DoH or DoH3, got %q", prefix, l.Protocol)
+		}
+		if l.Cert == "" || l.Key == "" {
+			return fmt.Errorf("%s: console requires cert and key", prefix)
+		}
+	}
+	if l.URLPath != "" && strings.TrimSuffix(l.URLPath, "/") != base {
+		return fmt.Errorf("%s: url_path must match console.public_url", prefix)
+	}
+	if l.UnixDomainSocket {
+		return sockets.add(prefix+".addr", l.Addr, l.ReverseProxy != nil)
+	}
+	var port uint16
+	if l.ReverseProxy != nil {
+		p, err := proxyPort(l.Addr)
+		if err != nil {
+			return fmt.Errorf("%s.addr: %w", prefix, err)
+		}
+		port = p
+	} else {
+		_, service, err := net.SplitHostPort(l.Addr)
+		if err != nil {
+			return fmt.Errorf("%s.addr: %w", prefix, err)
+		}
+		p, err := net.LookupPort(l.consoleNetwork(), service)
+		if err != nil || p == 0 {
+			return fmt.Errorf("%s.addr: invalid DNS port", prefix)
+		}
+		port = uint16(p)
+	}
+	if port == panelPort {
+		return fmt.Errorf("%s.addr must use a different port from console.listen (%d)", prefix, panelPort)
+	}
+	return nil
+}
+
 // Check the merged configuration before any listener is started. There is no
 // per-listener opt-out, even for a local listener or an included file.
 func validateConsole(cfg *Config) (string, error) {
 	c := cfg.Console
 	if c == nil {
+		for i, s := range cfg.Servers {
+			for j, l := range s.Listeners {
+				if l != nil && l.ReverseProxy != nil {
+					return "", fmt.Errorf("servers[%d].listeners[%d].reverse_proxy requires console", i, j)
+				}
+			}
+		}
 		return "", nil
 	}
-	if c.Listen == "" {
+	if c.Listen == "" && !c.UnixDomainSocket {
 		c.Listen = "127.0.0.1:9090"
 	}
 	if c.DataDir == "" {
 		c.DataDir = "console-data"
 	}
-	panelPort := loopbackPort(c.Listen)
-	if panelPort == 0 {
-		return "", errors.New("console.listen must be a loopback IP and port")
+	sockets := make(socketPaths)
+	panelPort, err := c.panelPort(sockets)
+	if err != nil {
+		return "", err
 	}
 	if cfg.API.HTTP != "" && loopbackPort(cfg.API.HTTP) == 0 {
 		return "", errors.New("console requires api.http to be disabled or bound to a loopback IP")
@@ -97,31 +185,8 @@ func validateConsole(cfg *Config) (string, error) {
 	for i, s := range cfg.Servers {
 		for j, l := range s.Listeners {
 			prefix := fmt.Sprintf("servers[%d].listeners[%d]", i, j)
-			if l == nil {
-				return "", fmt.Errorf("%s: empty listener", prefix)
-			}
-			network := l.consoleNetwork()
-			if network == "" {
-				return "", fmt.Errorf("%s: console requires DoH or DoH3, got %q", prefix, l.Protocol)
-			}
-			if !l.UnixDomainSocket {
-				_, service, err := net.SplitHostPort(l.Addr)
-				if err != nil {
-					return "", fmt.Errorf("%s.addr: %w", prefix, err)
-				}
-				port, err := net.LookupPort(network, service)
-				if err != nil || port == 0 {
-					return "", fmt.Errorf("%s.addr: invalid DNS port", prefix)
-				}
-				if port == int(panelPort) {
-					return "", fmt.Errorf("%s.addr must use a different port from console.listen (%d)", prefix, panelPort)
-				}
-			}
-			if l.URLPath != "" && strings.TrimSuffix(l.URLPath, "/") != base {
-				return "", fmt.Errorf("%s: url_path must match console.public_url", prefix)
-			}
-			if l.Cert == "" || l.Key == "" {
-				return "", fmt.Errorf("%s: console requires cert and key", prefix)
+			if err := l.validateConsoleListener(prefix, base, panelPort, sockets); err != nil {
+				return "", err
 			}
 		}
 	}
@@ -136,10 +201,14 @@ func (c consoleAccess) Malformed() {
 }
 
 func (m *Mosdns) openConsole(cfg *ConsoleConfig, servers []ServerConfig) error {
-	listeners := []console.Listener{{Service: "panel", Network: "tcp", Addr: cfg.Listen}}
+	network := "tcp"
+	if cfg.UnixDomainSocket {
+		network = "unix"
+	}
+	listeners := []console.Listener{{Service: "panel", Network: network, Addr: cfg.Listen, ReverseProxy: cfg.ReverseProxy != nil}}
 	for _, s := range servers {
 		for _, l := range s.Listeners {
-			listeners = append(listeners, console.Listener{Service: "dns", Network: l.consoleNetwork(), Addr: l.Addr})
+			listeners = append(listeners, console.Listener{Service: "dns", Network: l.consoleNetwork(), Addr: l.Addr, ReverseProxy: l.ReverseProxy != nil})
 		}
 	}
 	c, err := console.Open(cfg.DataDir, cfg.PublicURL, console.Credentials{
@@ -149,15 +218,24 @@ func (m *Mosdns) openConsole(cfg *ConsoleConfig, servers []ServerConfig) error {
 		return err
 	}
 	m.console = c
-	listener, err := net.Listen("tcp", cfg.Listen)
+	var listener net.Listener
+	if cfg.UnixDomainSocket {
+		listener, err = reverseproxy.ListenUnix(context.Background(), cfg.Listen)
+	} else {
+		listener, err = net.Listen("tcp", cfg.Listen)
+	}
 	if err != nil {
 		return err
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", c)
 	mux.Handle("/", web.Handler())
+	var handler http.Handler = mux
+	if cfg.ReverseProxy != nil {
+		handler = cfg.ReverseProxy.WrapPanel(mux)
+	}
 	srv := &http.Server{
-		Handler:           mux,
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

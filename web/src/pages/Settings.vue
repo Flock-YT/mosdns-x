@@ -3,14 +3,9 @@ import { ref, computed, watch } from 'vue'
 import { Check, CircleAlert, Database, Link2, Trash2, CalendarClock, HardDrive, LockKeyhole } from '@lucide/vue'
 import { api, session, errorText, type Settings } from '../api'
 import { settings, summary, notify } from '../state'
-import { size } from '../format'
+import { listenerLabel, size } from '../format'
 import DialogBox from '../components/DialogBox.vue'
 import ClearDataDialog, { clearLabels, type ClearTarget } from '../components/ClearDataDialog.vue'
-
-function listenerLabel(service: string, network: string) {
-  if (service === 'panel') return 'Web 面板'
-  return network === 'udp' || network === 'unixgram' ? 'DNS 查询（DoH3）' : 'DNS 查询（DoH2）'
-}
 
 const storage = computed(()=>summary.value?.storage)
 const draft = ref<Settings>({...settings.value!})
@@ -89,12 +84,12 @@ async function submit(){
     <div class="stack">
       <section class="panel stack">
         <div class="split">
-          <div class="row"><span class="tile mint"><Link2/></span><h2>服务端口</h2></div>
+          <div class="row"><span class="tile mint"><Link2/></span><h2>服务监听</h2></div>
           <a class="link" href="#users">管理用户</a>
         </div>
         <div class="listeners">
           <div class="split" v-for="(listener,i) in session?.listeners" :key="i">
-            <span>{{ listenerLabel(listener.service, listener.network) }} · {{ listener.network.toUpperCase() }}</span>
+            <span>{{ listenerLabel(listener) }} · {{ listener.network.toUpperCase() }}</span>
             <code>{{ listener.addr }}</code>
           </div>
           <div class="split">
@@ -102,7 +97,7 @@ async function submit(){
             <code>{{ session?.publicURL }}</code>
           </div>
         </div>
-        <small>面板和 DNS 查询使用独立端口。修改配置文件后重启服务生效。</small>
+        <small>面板和 DNS 查询分别监听。修改配置文件后重启服务生效。</small>
       </section>
       <section class="panel stack">
         <div class="row"><span class="tile violet"><HardDrive/></span><h2>本地存储</h2></div>

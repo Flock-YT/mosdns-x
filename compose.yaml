@@ -5,7 +5,7 @@ services:
       context: .
       args:
         VERSION: ${MOSDNS_VERSION:-dev}
-    # The console only listens on loopback. Use the Linux host's network namespace.
+    # The default console listens on loopback. Share the Linux host network here.
     network_mode: host
     user: "${MOSDNS_UID:-10001}:${MOSDNS_GID:-10001}"
     read_only: true

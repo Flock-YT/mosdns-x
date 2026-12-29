@@ -16,7 +16,7 @@
 
 ## 二进制常驻运行
 
-先按照 [README](../README.md#快速部署) 在前台验证。程序会按工作目录解析证书和私钥，`console.data_dir` 相对于主配置文件解析。新建专用的低权限用户，让它可以读取证书、私钥和配置，仅对数据目录授予写权限。配置文件包含管理员凭据，请限制读取权限。
+先按照 [README](../README.md#快速部署) 在前台验证。以下示例使用直连模式，程序按工作目录解析证书和私钥，`console.data_dir` 相对于主配置文件解析。新建专用的低权限用户，让它可以读取证书、私钥和配置，仅对数据目录授予写权限。配置文件包含管理员凭据，请限制读取权限。让代理管理证书时，参见[可信反向代理](console.md#proxy)，无需给 mosdns-x 读取证书和私钥的权限。
 
 例如在使用 systemd 的 Linux 主机上，预先创建 `mosdns` 用户和组，将程序放入 `/usr/local/bin/mosdns`，配置和证书放入 `/etc/mosdns`，把 `console.data_dir` 改为 `/var/lib/mosdns`。以下管理命令按 root 身份执行。
 
@@ -58,7 +58,7 @@ journalctl -u mosdns-x -n 50
 <a id="docker"></a>
 ## Docker 与 Compose
 
-以下示例适用于 Linux Docker Engine 和 Compose v2 及以上。使用主机网络，使容器内的回环监听可由宿主机访问。无需 `ports` 映射。其他平台的容器网络可能经过虚拟机，建议使用对应的原生发行包。主机网络会共享宿主机端口，请检查冲突和防火墙。
+以下示例适用于 Linux Docker Engine 和 Compose v2 及以上。使用主机网络，使容器内的回环监听可由宿主机访问。无需 `ports` 映射。其他平台的容器网络可能经过虚拟机，建议使用对应的原生发行包。主机网络会共享宿主机端口，请检查冲突和防火墙。若代理和 mosdns-x 分别运行在独立容器中，可直接采用 [Docker 私网回源](#proxy-docker)，跳过复制证书和私钥的步骤。
 
 ### 1. 准备运行目录
 
@@ -117,6 +117,51 @@ run_dns hash-password
 # 将完整输出填入 runtime/config.yaml 的 console.password_hash
 run_dns start -c config.yaml
 ```
+
+<a id="proxy-docker"></a>
+### Docker 私网回源
+
+**此示例需要支持可信反向代理的构建，不能使用上面的 v1.2.3 镜像。** 先按[同机 TCP 示例](console.md#proxy)配置面板和 DNS，保留原有的外部 HTTPS 地址、凭据和数据目录，再按下表调整。两个容器各有自己的回环地址，代理要通过服务名连接后端。
+
+| 配置位置 | 管理站点 | DNS 站点 |
+| --- | --- | --- |
+| mosdns-x 的 `listen` 或 `addr` | `0.0.0.0:9090` | `0.0.0.0:8080` |
+| 各自的 `reverse_proxy.trusted_proxies` | `["172.30.0.2"]` | `["172.30.0.2"]` |
+| Caddy 的 `reverse_proxy` 上游 | `mosdns:9090` | `mosdns:8080` |
+
+在仓库的 [compose.yaml](../compose.yaml) 中移除 mosdns 服务的 `network_mode: host`，将下面的网络和代理配置合并进去。保留 mosdns 的镜像、运行身份、数据挂载及安全选项。将[示例 Caddyfile](console.md#proxy)保存到运行目录旁的 `./Caddyfile`，更换两个上游，保留请求头。根据实际网段和公开端口调整示例。
+
+```yaml
+services:
+  mosdns:
+    networks: [dns_backend]
+  caddy:
+    image: caddy:2-alpine
+    networks:
+      dns_backend:
+        ipv4_address: 172.30.0.2
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8443:8443/tcp"
+      - "8443:8443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+networks:
+  dns_backend:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+volumes:
+  caddy_data:
+  caddy_config:
+```
+
+仅 Caddy 发布端口和挂载证书存储。不要向宿主机映射 mosdns 的 HTTP 端口，也不要将无关容器加入该网络。为管理站点限制访问范围，保留 DNS 上游和自动签发证书所需的出站网络。确认 `runtime/` 中不再包含代理私钥。使用已有 Caddy 时沿用原有证书存储。
+
+启动前执行 `docker compose config -q`，用 `docker compose ps` 检查实际端口。通过外部 HTTPS 站点执行[代理验收](console.md#验收与回退)。显式启用面板代理模式后，直接向后端发送普通 HTTP 请求会被拒绝，不能再用下面的直连隧道登录。
 
 <a id="remote"></a>
 ## 远程访问与验收

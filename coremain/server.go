@@ -36,6 +36,7 @@ import (
 	"github.com/pmkol/mosdns-x/pkg/dnsstats"
 	"github.com/pmkol/mosdns-x/pkg/dnsutils"
 	"github.com/pmkol/mosdns-x/pkg/query_context"
+	"github.com/pmkol/mosdns-x/pkg/reverseproxy"
 	"github.com/pmkol/mosdns-x/pkg/server"
 	D "github.com/pmkol/mosdns-x/pkg/server/dns_handler"
 	H "github.com/pmkol/mosdns-x/pkg/server/http_handler"
@@ -92,10 +93,11 @@ func (m *Mosdns) startServerListener(cfg *ServerListenerConfig, dnsHandler D.Han
 	}
 
 	httpOpts := H.HandlerOpts{
-		DNSHandler:  dnsHandler,
-		Path:        cfg.URLPath,
-		SrcIPHeader: cfg.GetUserIPFromHeader,
-		Logger:      m.logger,
+		DNSHandler:   dnsHandler,
+		Path:         cfg.URLPath,
+		SrcIPHeader:  cfg.GetUserIPFromHeader,
+		ReverseProxy: cfg.ReverseProxy,
+		Logger:       m.logger,
 	}
 	if m.console != nil {
 		httpOpts.Path = m.consolePath
@@ -167,7 +169,14 @@ func (m *Mosdns) startServerListener(cfg *ServerListenerConfig, dnsHandler D.Han
 	case "tcp", "http", "tls", "dot", "https", "doh":
 		var l net.Listener
 		var err error
-		if cfg.UnixDomainSocket {
+		if cfg.ReverseProxy != nil {
+			if cfg.UnixDomainSocket {
+				l, err = reverseproxy.ListenUnix(ctx, cfg.Addr)
+			} else {
+				// Avoid sharing a socket with another listener using SO_REUSEPORT.
+				l, err = net.Listen("tcp", cfg.Addr)
+			}
+		} else if cfg.UnixDomainSocket {
 			if !abstract {
 				os.Remove(cfg.Addr)
 			}

@@ -22,17 +22,20 @@ package coremain
 import (
 	"github.com/pmkol/mosdns-x/mlog"
 	"github.com/pmkol/mosdns-x/pkg/data_provider"
+	"github.com/pmkol/mosdns-x/pkg/reverseproxy"
 	"github.com/pmkol/mosdns-x/pkg/utils"
 )
 
 // ConsoleConfig opts every DNS listener into per-request authorization.
 type ConsoleConfig struct {
-	Username     string `yaml:"username"`
-	Password     string `yaml:"password"`
-	PasswordHash string `yaml:"password_hash"`
-	Listen       string `yaml:"listen"`
-	PublicURL    string `yaml:"public_url"`
-	DataDir      string `yaml:"data_dir"`
+	Username         string               `yaml:"username"`
+	Password         string               `yaml:"password"`
+	PasswordHash     string               `yaml:"password_hash"`
+	Listen           string               `yaml:"listen"`
+	UnixDomainSocket bool                 `yaml:"uds"`
+	ReverseProxy     *reverseproxy.Config `yaml:"reverse_proxy"`
+	PublicURL        string               `yaml:"public_url"`
+	DataDir          string               `yaml:"data_dir"`
 }
 
 type Config struct {
@@ -85,7 +88,8 @@ type ServerListenerConfig struct {
 	Addr string `yaml:"addr"`
 
 	// UnixDomainSocket: server addr is uds.
-	UnixDomainSocket bool `yaml:"uds"`
+	UnixDomainSocket bool                 `yaml:"uds"`
+	ReverseProxy     *reverseproxy.Config `yaml:"reverse_proxy"`
 
 	Cert                string `yaml:"cert"`                    // certificate path, used by dot, doh, doq
 	Key                 string `yaml:"key"`                     // certificate key path, used by dot, doh, doq

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pmkol/mosdns-x/pkg/dnsstats"
+	"github.com/pmkol/mosdns-x/pkg/reverseproxy"
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
 )
@@ -26,7 +27,7 @@ const (
 )
 
 type browser struct {
-	handler *Console
+	handler http.Handler
 	origin  string
 	cookie  *http.Cookie
 	csrf    string
@@ -221,6 +222,29 @@ func TestReverseProxy(t *testing.T) {
 	b.send(t, "GET", "session", "", 200, proxy)
 	b.origin = localOrigin
 	b.send(t, "GET", "session", "", 401)
+}
+
+func TestPrivateProxySession(t *testing.T) {
+	c, _ := setup(t)
+	defer c.Close()
+	cfg := reverseproxy.Config{TrustedProxies: []string{"172.30.0.2"}}
+	require.NoError(t, cfg.Validate(false, ""))
+	b := browser{handler: cfg.WrapPanel(c), origin: "https://admin.test:9443"}
+	proxy := func(r *http.Request) {
+		r.TLS = nil
+		r.RemoteAddr = "172.30.0.2:1234"
+		r.Header.Set("X-Forwarded-Proto", "https")
+	}
+	w := b.send(t, "POST", "login", `{"username":"root","password":"test console password"}`, 200, proxy)
+	b.cookie = w.Result().Cookies()[0]
+	require.True(t, b.cookie.Secure)
+	b.send(t, "GET", "session", "", 200, proxy)
+	b.send(t, "POST", "logout", "{}", 403, proxy)
+	b.send(t, "POST", "login", "{}", 403, proxy, func(r *http.Request) {
+		r.Header.Set("Origin", "https://admin.test")
+	})
+	b.origin = "https://other.test:9443"
+	b.send(t, "GET", "session", "", 401, proxy)
 }
 
 func TestStoreClosedOrDamaged(t *testing.T) {

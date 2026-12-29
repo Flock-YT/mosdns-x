@@ -39,12 +39,13 @@ import (
 	"github.com/pmkol/mosdns-x/pkg/dnsutils"
 	"github.com/pmkol/mosdns-x/pkg/pool"
 	C "github.com/pmkol/mosdns-x/pkg/query_context"
+	"github.com/pmkol/mosdns-x/pkg/reverseproxy"
 	"github.com/pmkol/mosdns-x/pkg/server/dns_handler"
 )
 
 var nopLogger = zap.NewNop()
 
-// Access is installed only on protected HTTPS listeners. A connection can
+// Access is installed only on protected DoH listeners. A connection can
 // serve requests for different users, so authorization is per request.
 type Access interface {
 	Authorize(token string) (string, bool)
@@ -62,8 +63,12 @@ type HandlerOpts struct {
 	Path   string
 	Access Access
 
-	// SrcIPHeader specifies the header that contain client source address.
-	// "True-Client-IP" "X-Real-IP" "X-Forwarded-For" will parse automatically.
+	// ReverseProxy enables HTTP from a trusted proxy on a protected listener.
+	// The listener validates the policy against its transport before serving.
+	ReverseProxy *reverseproxy.Config
+
+	// SrcIPHeader names the client IP header. Only unprotected listeners
+	// automatically check True-Client-IP, X-Real-IP and X-Forwarded-For.
 	SrcIPHeader string
 
 	// Logger specifies the logger which Handler writes its log to.
@@ -74,6 +79,9 @@ type HandlerOpts struct {
 func (opts *HandlerOpts) Init() error {
 	if opts.DNSHandler == nil {
 		return errors.New("nil dns handler")
+	}
+	if opts.ReverseProxy != nil && opts.Access == nil {
+		return errors.New("DNS reverse proxy requires access control")
 	}
 	if opts.Access != nil && (opts.Path == "" || strings.HasSuffix(opts.Path, "/")) {
 		return errors.New("protected DNS requires a base path without a trailing slash")
@@ -112,6 +120,7 @@ type ResponseWriter interface {
 
 type Header interface {
 	Get(key string) string
+	Values(key string) []string
 	Set(key string, value string)
 }
 
@@ -136,14 +145,23 @@ type TlsInfo struct {
 func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
 	meta := new(C.RequestMeta)
 	access := h.opts.Access
+	tlsInfo := req.TLS()
+	proxy := h.opts.ReverseProxy
 	var token string
 	if access != nil {
 		w.Header().Set("Cache-Control", "private, no-store")
+		secure := tlsInfo != nil
+		if proxy != nil {
+			// Check the actual peer before using any forwarded metadata.
+			ip, trusted := proxy.Check(req.GetRemoteAddr(), req.Header(), h.opts.SrcIPHeader)
+			secure = tlsInfo == nil && trusted
+			meta.SetClientAddr(ip)
+		}
 		u := req.URL()
 		var ok bool
 		token, ok = strings.CutPrefix(u.Path, h.opts.Path+"/")
 		var id string
-		if ok && req.TLS() != nil && u.RawPath == "" && u.EscapedPath() == u.Path &&
+		if ok && secure && u.RawPath == "" && u.EscapedPath() == u.Path &&
 			token != "" && !strings.Contains(token, "/") {
 			id, ok = access.Authorize(token)
 		}
@@ -159,33 +177,14 @@ func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
 		h.warnErr(req, errors.New("invalid request path"))
 		return
 	}
-	if access != nil {
-		// Do not let an authenticated user spoof IP-based plugin rules.
-		if peer, err := netip.ParseAddrPort(req.GetRemoteAddr()); err == nil {
-			meta.SetClientAddr(peer.Addr())
-			if peer.Addr().IsLoopback() && h.opts.SrcIPHeader != "" {
-				ip, _, _ := strings.Cut(req.Header().Get(h.opts.SrcIPHeader), ",")
-				if addr, err := netip.ParseAddr(strings.TrimSpace(ip)); err == nil {
-					meta.SetClientAddr(addr)
-				}
-			}
+	if proxy != nil {
+		protocol := proxy.ClientProtocol(req.Header())
+		if protocol == "" {
+			protocol = C.ProtocolHTTPS
 		}
-	} else if addr, err := getRemoteAddr(req, h.opts.SrcIPHeader); err == nil {
-		meta.SetClientAddr(addr)
-	}
-
-	if tlsInfo := req.TLS(); tlsInfo != nil {
-		meta.SetServerName(tlsInfo.ServerName)
-		switch tlsInfo.NegotiatedProtocol {
-		case http3.NextProtoH3:
-			meta.SetProtocol(C.ProtocolH3)
-		case "h2":
-			meta.SetProtocol(C.ProtocolH2)
-		default:
-			meta.SetProtocol(C.ProtocolHTTPS)
-		}
+		meta.SetProtocol(protocol)
 	} else {
-		meta.SetProtocol(C.ProtocolHTTP)
+		h.setDirectMetadata(req, tlsInfo, meta)
 	}
 
 	m, err := h.readQuery(w, req)
@@ -201,6 +200,37 @@ func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
 		access.Seen(meta.GetUserID(), token)
 	}
 	h.answer(w, req, m, meta)
+}
+
+func (h *Handler) setDirectMetadata(req Request, tlsInfo *TlsInfo, meta *C.RequestMeta) {
+	if h.opts.Access != nil {
+		// Do not let an authenticated user spoof IP-based plugin rules.
+		if peer, err := netip.ParseAddrPort(req.GetRemoteAddr()); err == nil {
+			meta.SetClientAddr(peer.Addr())
+			if peer.Addr().IsLoopback() && h.opts.SrcIPHeader != "" {
+				ip, _, _ := strings.Cut(req.Header().Get(h.opts.SrcIPHeader), ",")
+				if addr, err := netip.ParseAddr(strings.TrimSpace(ip)); err == nil {
+					meta.SetClientAddr(addr)
+				}
+			}
+		}
+	} else if addr, err := getRemoteAddr(req, h.opts.SrcIPHeader); err == nil {
+		meta.SetClientAddr(addr)
+	}
+
+	if tlsInfo != nil {
+		meta.SetServerName(tlsInfo.ServerName)
+		switch tlsInfo.NegotiatedProtocol {
+		case http3.NextProtoH3:
+			meta.SetProtocol(C.ProtocolH3)
+		case "h2":
+			meta.SetProtocol(C.ProtocolH2)
+		default:
+			meta.SetProtocol(C.ProtocolHTTPS)
+		}
+	} else {
+		meta.SetProtocol(C.ProtocolHTTP)
+	}
 }
 
 func (h *Handler) readQuery(w ResponseWriter, req Request) (*dns.Msg, error) {

@@ -1,6 +1,6 @@
 import { ref, shallowRef } from 'vue'
 
-type Listener = { service: 'panel' | 'dns'; network: string; addr: string }
+export type Listener = { service: 'panel' | 'dns'; network: string; addr: string; reverseProxy?: boolean }
 export type Session = { csrf: string; publicURL: string; listeners: Listener[] }
 export type User = { id: string; name: string; enabled: boolean; createdAt: number; lastSeen: number }
 export type Credential = { user: User; url: string }

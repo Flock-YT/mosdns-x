@@ -13,7 +13,7 @@ npm test --prefix web
 npm run preview:offline --prefix web
 go test ./...
 go vet ./...
-go test -race ./coremain ./pkg/console ./pkg/dnsstats ./pkg/server/http_handler
+go test -race ./coremain ./pkg/console ./pkg/dnsstats ./pkg/reverseproxy ./pkg/server ./pkg/server/http_handler
 python3 -m unittest discover -s scripts
 ```
 
