@@ -1,5 +1,5 @@
 import { computed, ref, shallowRef, watch, onMounted, onBeforeUnmount } from 'vue'
-import { api, booting, bootError, errorText, genericLogin, session, type LoginSettings, type User, type Settings, type Summary } from './api'
+import { api, booting, bootError, errorText, genericLogin, session, type LoginSettings, type LogItem, type User, type Settings, type Summary } from './api'
 import { rollingRange } from './format'
 
 export const pages = {
@@ -10,6 +10,13 @@ export type Page = keyof typeof pages
 const hash = ref(location.hash)
 export const servers = computed(() => session.value?.servers || [])
 export const hasDoH = computed(() => servers.value.some(s => s.hasDoH))
+// The security page is remounted on range changes. Keep its selection
+// independent of the global server filter and clear it on sign-out.
+export const ipServer = ref('')
+watch(servers, list => {
+  if (list.length === 1) ipServer.value = list[0].serverId
+  else if (!list.some(s => s.serverId === ipServer.value)) ipServer.value = ''
+}, { immediate: true, flush: 'sync' })
 const serverChoice = ref('')
 export const selectedServer = computed({
   get: () => servers.value.length === 1 ? servers.value[0].serverId : serverChoice.value,
@@ -55,6 +62,11 @@ watch([page, session, neutral], () => {
 }, { immediate: true })
 
 export const users = shallowRef<User[]>([])
+const usersLoaded = ref(false)
+watch(session, () => {
+  users.value = []
+  usersLoaded.value = false
+}, { flush: 'sync' })
 export const userMap = computed(() => new Map(users.value.map(u => [u.id, u])))
 export const settings = shallowRef<Settings>()
 export const loginSettings = shallowRef<LoginSettings>()
@@ -74,7 +86,13 @@ export function selectDomain(domain: string) {
 }
 export function userName(id: string) {
   if (!id) return '-'
+  if (!hasDoH.value && !usersLoaded.value) return '历史用户 · ' + id.slice(0, 6)
   return userMap.value.get(id)?.name || '已删除 · ' + id.slice(0, 6)
+}
+export function inspectLog(entry: LogItem) {
+  selectedUser.value = scopeHasDoH.value ? entry.userId : ''
+  selectedDomain.value = entry.domain
+  go('analysis')
 }
 export function setPeriod(seconds: number) {
   previousPeriod.value = undefined
@@ -111,7 +129,6 @@ export function queryString(includeFilters = true) {
 export const busy = ref(false)
 export const error = ref('')
 export const ready = ref(false)
-const usersLoaded = ref(false)
 export const refreshed = ref(0)
 export const refreshVersion = ref(0)
 export const showAddUser = ref(false)
@@ -136,10 +153,16 @@ export async function loadUsers(signal?: AbortSignal) {
   const rev = ++userGeneration
   const before = session.value
   const data = await api<{ users: User[] }>('users', 'GET', undefined, signal)
-  if (rev === userGeneration && before === session.value) {
+  if (!signal?.aborted && rev === userGeneration && before === session.value) {
     users.value = data.users || []
     usersLoaded.value = true
   }
+}
+// A pure DNS deployment may still have DoH rows from a removed server.
+// Resolve those names on demand without blocking the log page.
+export async function loadLogUsers(items: LogItem[], signal: AbortSignal) {
+  if (hasDoH.value || usersLoaded.value || !items.some(row => row.userId)) return
+  await loadUsers(signal)
 }
 export async function refresh(auto = false) {
   if (!session.value || (auto && busy.value)) return
@@ -199,8 +222,6 @@ export function useConsole() {
       pending?.abort()
       serverChoice.value = ''
       clearFilters()
-      usersLoaded.value = false
-      users.value = []
       settings.value = undefined
       ready.value = false
       showAddUser.value = false

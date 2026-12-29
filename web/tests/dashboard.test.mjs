@@ -219,6 +219,78 @@ test('server selection scopes cross-page queries and clears an unsupported user'
   }
 })
 
+test('plain DNS resolves retained DoH users on demand and drills down by domain only', async t => {
+  const state = await loadDashboard()
+  const old = session.value
+  const entry = { userId: 'old-user', domain: 'old.example' }
+  const signal = new AbortController().signal
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async path => {
+    assert.equal(path, '/api/v1/users')
+    if (++calls === 1) return Response.json({error:'读取失败'}, {status:500})
+    return Response.json({users:[{id:entry.userId, name:'原用户'}]})
+  })
+  try {
+    const mixed = await preview('login')
+    session.value = {...mixed, publicURL:'', servers:mixed.servers.map(s=>({...s, hasDoH:false}))}
+    state.go('logs')
+    await state.loadLogUsers([{userId:''}], signal)
+    assert.equal(calls, 0)
+    await assert.rejects(state.loadLogUsers([entry], signal), /读取失败/)
+    assert.match(state.userName(entry.userId), /^历史用户/)
+    await state.loadLogUsers([entry], signal)
+    assert.equal(state.userName(entry.userId), '原用户')
+    assert.match(state.userName('removed'), /^已删除/)
+    await state.loadLogUsers([entry], signal)
+    assert.equal(calls, 2)
+    state.inspectLog(entry)
+    assert.equal(state.page.value, 'analysis')
+    assert.equal(state.selectedUser.value, '')
+    assert.equal(state.queryString().has('userId'), false)
+    assert.equal(state.queryString().get('domain'), '=old.example')
+
+    session.value = mixed
+    state.inspectLog(entry)
+    assert.equal(state.queryString().get('userId'), entry.userId)
+  } finally {
+    session.value = old
+    state.clearFilters()
+    state.go('overview')
+  }
+})
+
+test('security keeps its own IP server across ranges and drops obsolete choices', async () => {
+  const state = await loadDashboard()
+  const old = session.value
+  const mixed = await preview('login')
+  try {
+    session.value = mixed
+    state.go('security')
+    assert.equal(state.ipServer.value, '')
+    state.selectedServer.value = 'main'
+    state.ipServer.value = 'lan'
+    state.setPeriod(3600)
+    await nextTick()
+    assert.equal(state.ipServer.value, 'lan')
+    state.setCustom(60, 180)
+    await nextTick()
+    assert.equal(state.ipServer.value, 'lan')
+    assert.equal(state.queryString().get('serverId'), 'main')
+    assert.equal(state.queryString(false).has('serverId'), false)
+    session.value = {...mixed, servers:[mixed.servers[0], {serverId:'new', hasDoH:false}]}
+    assert.equal(state.ipServer.value, '')
+    session.value = {...mixed, servers:[mixed.servers[1]]}
+    assert.equal(state.ipServer.value, 'lan')
+    session.value = null
+    assert.equal(state.ipServer.value, '')
+  } finally {
+    session.value = old
+    state.selectedServer.value = ''
+    state.setPeriod(86400)
+    state.go('overview')
+  }
+})
+
 test('preview scopes the same requests by server, user and source IP', async () => {
   const range = '?from=' + (Math.floor(Date.now()/1000)-3600) + '&to=' + (Math.floor(Date.now()/1000)+60)
   const summary = suffix => preview('summary'+range+suffix)

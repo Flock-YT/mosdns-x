@@ -41,7 +41,7 @@
 
 > **启用控制台后请检查各监听的访问范围。** DoH、DoH3 和可信 HTTP 回源仍逐次验证用户凭证。UDP、TCP、DoT、DoQ 可与它们共存，这些入口不验证用户链接。请通过绑定地址、网络隔离和防火墙限制来源，避免开放递归解析。
 
-可在 `servers[]` 中添加 `name`。未填写时面板显示 `exec`，同名服务自动编号。纯非 DoH 部署可省略 `console.public_url`。参见[多服务配置与统计](docs/console.md#multi-server)。
+自 v1.2.4 起，使用[多服务统计](docs/console.md#multi-server)时可在 `servers[]` 中添加 `name`。未填写时面板显示 `exec`，同名服务自动编号。纯非 DoH 部署可省略 `console.public_url`。**v1.2.3 不支持这些配置**，请保留示例中 `name` 和第二个服务的注释。
 
 ## 快速部署
 
@@ -81,18 +81,18 @@ cp docs/console.yaml private.yaml
 [Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 [GHCR](https://github.com/Flock-YT/mosdns-x/pkgs/container/mosdns-x) 提供相同的 Linux amd64、arm64 镜像。可直接下载正式版并检查版本。
 
 ```sh
-docker pull flockyt/mosdns-x:v1.2.3
-docker run --rm flockyt/mosdns-x:v1.2.3 version
+docker pull flockyt/mosdns-x:v1.2.4
+docker run --rm flockyt/mosdns-x:v1.2.4 version
 ```
 
-也可使用 `ghcr.io/flock-yt/mosdns-x:v1.2.3`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
+也可使用 `ghcr.io/flock-yt/mosdns-x:v1.2.4`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
 
 ### Linux Docker Compose
 
-在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.2.3 镜像。
+在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.2.4 镜像。
 
 ```sh
-export MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.3
+export MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.4
 docker compose pull mosdns
 docker compose run --rm --pull never mosdns hash-password
 # 将完整输出填入 runtime/config.yaml 的 console.password_hash

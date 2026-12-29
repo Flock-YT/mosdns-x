@@ -2,7 +2,7 @@
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { ChevronLeft, ChevronRight, CircleAlert, Search, FilterX, LoaderCircle, Trash2 } from '@lucide/vue'
 import { api, errorText, type LogPage, type LogItem } from '../api'
-import { users, servers, serverName, selectedServer, scopeHasDoH, selectedUser, selectedDomain, clearFilters, userMap, userName, go, queryString, refreshVersion, interval, failureLogs, page } from '../state'
+import { users, servers, serverName, selectedServer, scopeHasDoH, selectedUser, selectedDomain, clearFilters, userMap, userName, loadLogUsers, inspectLog, notify, queryString, refreshVersion, interval, failureLogs, page } from '../state'
 import { ms, stamp } from '../format'
 import LogDomain from '../components/LogDomain.vue'
 import Empty from '../components/Empty.vue'
@@ -41,6 +41,9 @@ async function load(page=1){
     pages.value=page===1?['']:[...pages.value.slice(0,page-1),next]
     cursor.value=data.nextCursor
     details.value=data.items||[]
+    void loadLogUsers(details.value, controller.signal).catch(()=>{
+      if(!controller.signal.aborted)notify('无法读取历史用户名，暂时显示用户 ID 前缀。')
+    })
   }catch(e){
     if(controller.signal.aborted)return
     error.value=errorText(e)
@@ -59,11 +62,6 @@ watch(failureLogs, failed => {
   code.value = failed ? 'SERVFAIL' : ''
   search()
 })
-function inspect(entry:LogItem){
-  selectedUser.value=entry.userId
-  selectedDomain.value=entry.domain
-  go('analysis')
-}
 watch(filterKey,()=>load(),{immediate:true})
 onBeforeUnmount(()=>pending?.abort())
 </script>
@@ -91,7 +89,7 @@ onBeforeUnmount(()=>pending?.abort())
       <div class="log headings"><span>时间 ↓</span><span>用户</span><span>域名</span><span>请求IP</span><span>类型</span><span>协议</span><span>响应码</span><span>耗时</span></div>
       <div class="log" v-for="(row,i) in details" :key="i">
         <small>{{ stamp(row.time) }}<span class="source" v-if="servers.length > 1 && !selectedServer">{{ serverName(row.serverId) }}</span></small><b class="wrap">{{ userName(row.userId) }}</b>
-        <LogDomain class="log-domain" :row="row" @inspect="inspect(row)" />
+        <LogDomain class="log-domain" :row="row" @inspect="inspectLog(row)" />
         <span class="client"><span>请求IP </span>{{ row.details?.clientIp || '—' }}</span>
         <span>{{ row.type }}</span><span>{{ row.protocol }}</span>
         <span class="badge" :class="{warn:row.rcode!=='NOERROR'}">{{ row.rcode }}</span>

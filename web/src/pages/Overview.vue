@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { defineAsyncComponent, computed } from 'vue'
-import { ArrowRight, Activity, Clock3, UsersRound, ShieldX, CircleGauge, Timer, TriangleAlert, ArrowUpRight, Zap, Plus } from '@lucide/vue'
+import { ArrowRight, Activity, Clock3, UsersRound, Globe2, ShieldX, CircleGauge, Timer, TriangleAlert, ArrowUpRight, Zap, Plus } from '@lucide/vue'
 import RankList from '../components/RankList.vue'
 import { summary, users, showAddUser, scopeHasDoH, selectedServer, interval, setCustom, go, selectedUser, selectedDomain, userName, selectUser } from '../state'
 import { bucketBounds, num, short, period, ms, percent, span } from '../format'

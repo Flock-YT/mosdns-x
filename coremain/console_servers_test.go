@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,7 +18,10 @@ import (
 	"github.com/pmkol/mosdns-x/pkg/dnsstats"
 	"github.com/pmkol/mosdns-x/pkg/executable_seq"
 	"github.com/pmkol/mosdns-x/pkg/query_context"
+	"github.com/pmkol/mosdns-x/pkg/reverseproxy"
 	"github.com/pmkol/mosdns-x/pkg/safe_close"
+	"github.com/pmkol/mosdns-x/pkg/server"
+	D "github.com/pmkol/mosdns-x/pkg/server/dns_handler"
 	"github.com/pmkol/mosdns-x/pkg/upstream"
 	"github.com/pmkol/mosdns-x/pkg/utils"
 	"go.uber.org/zap"
@@ -65,11 +69,165 @@ func TestConsoleCatalog(t *testing.T) {
 	require.Empty(t, base)
 }
 
-type ordinaryResolver struct{ *BP }
+func TestConsoleListenerConflicts(t *testing.T) {
+	listener := func(protocol, addr string) *ServerListenerConfig {
+		if protocol == "http" {
+			return &ServerListenerConfig{Protocol: protocol, Addr: addr, ReverseProxy: &reverseproxy.Config{TrustedProxies: []string{"127.0.0.1"}}}
+		}
+		return &ServerListenerConfig{Protocol: protocol, Addr: addr, Cert: "cert", Key: "key"}
+	}
+	for _, tt := range []struct {
+		first, addr, second, other string
+		conflict                   bool
+	}{
+		{"tcp", "127.0.0.1:8443", "doh", "127.0.0.1:8443", true},
+		{"dot", "[::1]:853", "https", "[0:0:0:0:0:0:0:1]:0853", true},
+		{"tls", "127.0.0.1:853", "tcp", "[::ffff:127.0.0.1]:853", true},
+		{"http", "127.0.0.1:8080", "tcp", ":8080", true},
+		{"", ":53", "quic", "127.0.0.1:53", true},
+		{"doq", "0.0.0.0:443", "h3", "127.0.0.1:443", true},
+		{"udp", "[::1]:443", "doh3", "[::]:443", true},
+		{"tcp", ":53", "udp", ":53", false},
+		{"doh", ":443", "doh3", ":443", false},
+		{"dot", ":853", "doq", ":853", false},
+		{"tcp", "127.0.0.1:443", "doh", "127.0.0.2:443", false},
+		{"udp", ":53", "doq", ":853", false},
+		{"doh", ":443", "https", ":443", false},
+	} {
+		t.Run(tt.first+"+"+tt.second, func(t *testing.T) {
+			a, b := listener(tt.first, tt.addr), listener(tt.second, tt.other)
+			for _, servers := range [][]ServerConfig{
+				{{Listeners: []*ServerListenerConfig{a, b}}},
+				{{Listeners: []*ServerListenerConfig{b}}, {Listeners: []*ServerListenerConfig{a}}},
+			} {
+				cfg := &Config{Console: &ConsoleConfig{PublicURL: "https://dns.test"}, Servers: servers}
+				_, err := validateConsole(cfg)
+				if !tt.conflict {
+					require.NoError(t, err)
+					continue
+				}
+				require.ErrorContains(t, err, "servers[0].listeners[0].addr")
+				if len(servers) == 1 {
+					require.ErrorContains(t, err, "servers[0].listeners[1].addr")
+				} else {
+					require.ErrorContains(t, err, "servers[1].listeners[0].addr")
+				}
+			}
+		})
+	}
+}
+
+type ordinaryResolver struct {
+	reply func(*query_context.Context, *dns.Msg)
+}
 
 func (r *ordinaryResolver) Exec(_ context.Context, q *query_context.Context, _ executable_seq.ExecutableChainNode) error {
-	q.SetResponse(new(dns.Msg).SetReply(q.Q()))
+	response := new(dns.Msg).SetReply(q.Q())
+	if r.reply != nil {
+		r.reply(q, response)
+	}
+	q.SetResponse(response)
 	return nil
+}
+
+func TestConsoleUDPAnswers(t *testing.T) {
+	panel, err := console.Open(t.TempDir(), "", console.Credentials{Password: "test-local-console"})
+	require.NoError(t, err)
+	defer panel.Close()
+	entry, err := D.NewEntryHandler(D.EntryHandlerOpts{Entry: &ordinaryResolver{reply: func(q *query_context.Context, r *dns.Msg) {
+		// Simulate the bufsize plugin reducing the maximum during resolution.
+		if q.Q().Question[0].Name == "capped.test." {
+			q.Q().IsEdns0().SetUDPSize(512)
+		}
+		for i := range 50 {
+			r.Answer = append(r.Answer, &dns.A{
+				Hdr: dns.RR_Header{Name: r.Question[0].Name, Class: dns.ClassINET, Rrtype: dns.TypeA, Ttl: uint32(60 + i)},
+				A:   net.IPv4(192, 0, 2, byte(i+1)),
+			})
+		}
+	}}})
+	require.NoError(t, err)
+	h := lifecycleHandler{m: &Mosdns{console: panel}, handler: entry, serverID: "lan", protocol: "UDP"}
+	s := server.NewServer(server.ServerOpts{DNSHandler: h})
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() { done <- s.ServeUDP(conn) }()
+	defer func() {
+		s.Close()
+		require.ErrorIs(t, <-done, server.ErrServerClosed)
+	}()
+	for _, tt := range []struct {
+		name      string
+		size      uint16
+		truncated bool
+	}{
+		{"small.test.", 0, true},
+		{"medium.test.", 640, true},
+		{"large.test.", 1232, false},
+		{"capped.test.", 1232, true},
+	} {
+		q := new(dns.Msg).SetQuestion(tt.name, dns.TypeA)
+		if tt.size != 0 {
+			q.SetEdns0(tt.size, false)
+		}
+		client := &dns.Client{Net: "udp", UDPSize: 1232}
+		got, _, err := client.ExchangeContext(t.Context(), q, conn.LocalAddr().String())
+		require.NoError(t, err)
+		require.Equal(t, tt.truncated, got.Truncated)
+		require.NotEmpty(t, got.Answer)
+		if tt.truncated {
+			require.Less(t, len(got.Answer), 50)
+		} else {
+			require.Len(t, got.Answer, 50)
+		}
+		logs, err := panel.Stats().Logs(time.Now().Add(-time.Minute), time.Now().Add(time.Minute), "", "="+tt.name, "", "", "", 10)
+		require.NoError(t, err)
+		require.Len(t, logs.Items, 1)
+		require.NotNil(t, logs.Items[0].Details)
+		require.Equal(t, logAnswers(got.Answer), logs.Items[0].Details.Answers)
+	}
+}
+
+func TestConsoleInFlightLoggingChange(t *testing.T) {
+	panel, err := console.Open(t.TempDir(), "", console.Credentials{Password: "test-local-console"})
+	require.NoError(t, err)
+	defer panel.Close()
+	stats := panel.Stats()
+	setLogging := func(enabled bool) {
+		require.NoError(t, stats.UpdateSettings(dnsstats.Settings{LogEnabled: enabled, LogDays: 7, StatsDays: 30}, nil))
+	}
+	meta := query_context.NewRequestMeta(netip.MustParseAddr("192.0.2.10"))
+	for _, tt := range []struct{ start, finish bool }{{false, true}, {true, false}, {true, true}} {
+		setLogging(tt.start)
+		entry, err := D.NewEntryHandler(D.EntryHandlerOpts{Entry: &ordinaryResolver{reply: func(q *query_context.Context, _ *dns.Msg) {
+			require.Equal(t, tt.start, q.Trace != nil)
+			setLogging(tt.finish)
+		}}})
+		require.NoError(t, err)
+		h := lifecycleHandler{m: &Mosdns{console: panel}, handler: entry, serverID: "lan", protocol: "TCP"}
+		_, err = h.ServeDNS(t.Context(), new(dns.Msg).SetQuestion("toggle.test.", dns.TypeA), meta)
+		require.NoError(t, err)
+	}
+	from, to := time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
+	summary, err := stats.Summary(from, to, "", "")
+	require.NoError(t, err)
+	require.EqualValues(t, 3, summary.Total)
+	logs, err := stats.Logs(from, to, "", "", "", "", "", 10)
+	require.NoError(t, err)
+	require.Len(t, logs.Items, 1)
+	require.NotNil(t, logs.Items[0].Details)
+	require.Equal(t, "192.0.2.10", logs.Items[0].Details.ClientIP)
+	ips, err := stats.NonDoHRemoteIPs(t.Context(), from, to, "lan", 1)
+	require.NoError(t, err)
+	require.Equal(t, []dnsstats.ClientIPRow{{ServerID: "lan", IP: "192.0.2.10", Requests: 1}}, ips.Items)
+}
+
+func TestLogAAAAAnswers(t *testing.T) {
+	for _, addr := range []string{"2001:db8::1", "::ffff:192.0.2.128"} {
+		rr := &dns.AAAA{Hdr: dns.RR_Header{Rrtype: dns.TypeAAAA}, AAAA: net.ParseIP(addr)}
+		require.Equal(t, addr, logAnswers([]dns.RR{rr})[0].Value)
+	}
 }
 
 // Exercise actual listeners with no public_url or user account. All four

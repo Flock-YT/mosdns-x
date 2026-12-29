@@ -75,7 +75,57 @@ func (c *ConsoleConfig) panelPort(sockets socketPaths) (uint16, error) {
 	return port, nil
 }
 
-func (l *ServerListenerConfig) validateConsoleListener(prefix, base string, panelPort uint16, sockets socketPaths) error {
+// SO_REUSEPORT distributes packets by transport, without inspecting the DNS
+// protocol. Check all services together, independently of their persistent IDs.
+type dnsBinding struct {
+	field, network, protocol string
+	ip                       netip.Addr
+}
+
+type dnsBindings map[uint16][]dnsBinding
+
+func (bindings dnsBindings) add(field string, l *ServerListenerConfig, panelPort uint16) error {
+	network := l.consoleNetwork()
+	var addr netip.AddrPort
+	if network == "tcp" {
+		a, err := net.ResolveTCPAddr(network, l.Addr)
+		if err != nil {
+			return fmt.Errorf("%s: %w", field, err)
+		}
+		addr = a.AddrPort()
+	} else {
+		a, err := net.ResolveUDPAddr(network, l.Addr)
+		if err != nil {
+			return fmt.Errorf("%s: %w", field, err)
+		}
+		addr = a.AddrPort()
+	}
+	port := addr.Port()
+	if port == 0 {
+		return fmt.Errorf("%s: invalid DNS port", field)
+	}
+	if port == panelPort {
+		return fmt.Errorf("%s must use a different port from console.listen (%d)", field, panelPort)
+	}
+	ip := addr.Addr().Unmap()
+	// With "tcp" and "udp" a wildcard listener can cover both IP families.
+	if !ip.IsValid() { // empty host, e.g. :53
+		ip = netip.IPv6Unspecified()
+	}
+	protocol := l.protocolName()
+	for _, prev := range bindings[port] {
+		if prev.network != network || prev.protocol == protocol {
+			continue
+		}
+		if ip == prev.ip || ip.IsUnspecified() || prev.ip.IsUnspecified() {
+			return fmt.Errorf("%s (%s) conflicts with %s (%s) on %s port %d", field, protocol, prev.field, prev.protocol, network, port)
+		}
+	}
+	bindings[port] = append(bindings[port], dnsBinding{field, network, protocol, ip})
+	return nil
+}
+
+func (l *ServerListenerConfig) validateConsoleListener(prefix, base string, panelPort uint16, sockets socketPaths, bindings dnsBindings) error {
 	if l == nil {
 		return fmt.Errorf("%s: empty listener", prefix)
 	}
@@ -106,28 +156,12 @@ func (l *ServerListenerConfig) validateConsoleListener(prefix, base string, pane
 	if l.UnixDomainSocket {
 		return sockets.add(prefix+".addr", l.Addr, l.ReverseProxy != nil)
 	}
-	var port uint16
 	if l.ReverseProxy != nil {
-		p, err := proxyPort(l.Addr)
-		if err != nil {
+		if _, err := proxyPort(l.Addr); err != nil {
 			return fmt.Errorf("%s.addr: %w", prefix, err)
 		}
-		port = p
-	} else {
-		_, service, err := net.SplitHostPort(l.Addr)
-		if err != nil {
-			return fmt.Errorf("%s.addr: %w", prefix, err)
-		}
-		p, err := net.LookupPort(l.consoleNetwork(), service)
-		if err != nil || p == 0 {
-			return fmt.Errorf("%s.addr: invalid DNS port", prefix)
-		}
-		port = uint16(p)
 	}
-	if port == panelPort {
-		return fmt.Errorf("%s.addr must use a different port from console.listen (%d)", prefix, panelPort)
-	}
-	return nil
+	return bindings.add(prefix+".addr", l, panelPort)
 }
 
 // Check the merged configuration before starting any listener.
@@ -172,10 +206,11 @@ func validateConsole(cfg *Config) (string, error) {
 			return "", err
 		}
 	}
+	bindings := make(dnsBindings)
 	for i, s := range cfg.Servers {
 		for j, l := range s.Listeners {
 			prefix := fmt.Sprintf("servers[%d].listeners[%d]", i, j)
-			if err := l.validateConsoleListener(prefix, base, panelPort, sockets); err != nil {
+			if err := l.validateConsoleListener(prefix, base, panelPort, sockets, bindings); err != nil {
 				return "", err
 			}
 		}

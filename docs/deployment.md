@@ -75,15 +75,17 @@ printf 'MOSDNS_UID=%s\nMOSDNS_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 
 请替换示例证书路径。在 `runtime/config.yaml` 中将 `public_url` 改为实际地址，核对上游。管理端保持 `127.0.0.1:9090`，数据目录保持 `./console-data`。宿主机的 `runtime/` 只读挂载到 `/config`，其下的 `console-data/` 单独读写。使用文件日志或其他持久化插件时也要为它们指定可写路径。镜像默认时区为 UTC。
 
+如需沿用 **v1.2.3** 镜像，请保留示例中 `name` 和第二个服务的注释，并填写 `console.public_url`。如需为服务命名或在控制台中接入普通 DNS，请使用支持[多服务统计](console.md#multi-server)的 v1.2.4 或更高版本。
+
 ### 2. 选择镜像来源
 
 **使用已发布的镜像**时，选择包含 `hash-password` 的版本。v1.1.0 及更早版本请使用对应的旧版配置和文档。可在 [Releases](https://github.com/Flock-YT/mosdns-x/releases) 确认目标版本。将以下一行加入 `.env`，按需替换版本号，然后执行 `docker compose pull mosdns`。
 
 ```dotenv
-MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.3
+MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.4
 ```
 
-[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.2.3`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
+[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.2.4`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
 
 `latest` 跟随最高正式版。候选版必须指定完整版本号。为便于回滚，建议固定版本。仓库更新不会自动替换运行中的容器，升级请按[备份、升级与回滚](#备份升级与回滚)操作。
 
@@ -121,7 +123,7 @@ run_dns start -c config.yaml
 <a id="proxy-docker"></a>
 ### Docker 私网回源
 
-**此示例需要支持可信反向代理的构建，不能使用上面的 v1.2.3 镜像。** 先按[同机 TCP 示例](console.md#proxy)配置面板和 DNS，保留原有的外部 HTTPS 地址、凭据和数据目录，再按下表调整。两个容器各有自己的回环地址，代理要通过服务名连接后端。
+**此示例需要 v1.2.4 或更高版本。** 先按[同机 TCP 示例](console.md#proxy)配置面板和 DNS，保留原有的外部 HTTPS 地址、凭据和数据目录，再按下表调整。两个容器各有自己的回环地址，代理要通过服务名连接后端。
 
 | 配置位置 | 管理站点 | DNS 站点 |
 | --- | --- | --- |

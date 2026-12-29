@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -247,12 +248,25 @@ type lifecycleHandler struct {
 }
 
 func (h lifecycleHandler) ServeDNS(ctx context.Context, msg *dns.Msg, meta *query_context.RequestMeta) (*dns.Msg, error) {
+	return h.ServeDNSWithFinalizer(ctx, msg, meta, nil)
+}
+
+// ServeDNSWithFinalizer applies transport changes (UDP truncation) to the
+// actual reply before taking the answer snapshot.
+func (h lifecycleHandler) ServeDNSWithFinalizer(ctx context.Context, msg *dns.Msg, meta *query_context.RequestMeta, finalize func(q, r *dns.Msg)) (*dns.Msg, error) {
 	if !h.m.beginQuery() {
 		return nil, errors.New("server is closing")
 	}
 	defer h.m.queryWG.Done()
+	resolve := func(trace *query_context.ResponseTrace) (*dns.Msg, error) {
+		response, err := h.handler.ServeDNSWithTrace(ctx, msg, meta, trace)
+		if finalize != nil && err == nil && response != nil {
+			finalize(msg, response)
+		}
+		return response, err
+	}
 	if h.m.console == nil {
-		return h.handler.ServeDNS(ctx, msg, meta)
+		return resolve(nil)
 	}
 	if h.doh && (meta == nil || meta.GetUserID() == "" || len(msg.Question) != 1) {
 		return nil, errors.New("missing authorized DNS question")
@@ -260,7 +274,7 @@ func (h lifecycleHandler) ServeDNS(ctx context.Context, msg *dns.Msg, meta *quer
 	// Preserve the ordinary handler's FORMERR for empty questions. Count
 	// multi-question packets once using their first question.
 	if meta == nil || len(msg.Question) == 0 {
-		return h.handler.ServeDNS(ctx, msg, meta)
+		return resolve(nil)
 	}
 	// Snapshot the incoming question before a plugin can rewrite it.
 	q := msg.Question[0]
@@ -284,14 +298,15 @@ func (h lifecycleHandler) ServeDNS(ctx context.Context, msg *dns.Msg, meta *quer
 	}
 	stats := h.m.console.Stats()
 	var trace *query_context.ResponseTrace
-	if stats.LogEnabled() {
+	e.SummaryOnly = !stats.LogEnabled()
+	if !e.SummaryOnly {
 		trace = new(query_context.ResponseTrace)
 		e.Details = &dnsstats.LogDetails{IncomingECS: dnsutils.ECSPrefix(msg)}
 		if ip := meta.GetClientAddr(); ip.IsValid() {
 			e.Details.ClientIP = ip.WithZone("").String()
 		}
 	}
-	response, err := h.handler.ServeDNSWithTrace(ctx, msg, meta, trace)
+	response, err := resolve(trace)
 	e.Latency = time.Since(e.Time)
 	if err != nil || response == nil {
 		e.RCode = "SERVFAIL"
@@ -327,7 +342,9 @@ func logAnswers(records []dns.RR) []dnsstats.Answer {
 		case *dns.A:
 			a.Value = r.A.String()
 		case *dns.AAAA:
-			a.Value = r.AAAA.String()
+			if ip := r.AAAA.To16(); ip != nil {
+				a.Value = netip.AddrFrom16([16]byte(ip)).String()
+			}
 		default:
 			// Bound large TXT and DNSSEC payloads while keeping each record's TTL.
 			a.Value = strings.TrimPrefix(rr.String(), h.String())

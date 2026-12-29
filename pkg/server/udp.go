@@ -38,6 +38,12 @@ type cmcUDPConn interface {
 	writeTo(b []byte, src net.IP, IfIndex int, dst net.Addr) (n int, err error)
 }
 
+// A handler that records the final reply runs the transport's preparation
+// step before taking its snapshot. Other handlers only implement ServeDNS.
+type finalizingHandler interface {
+	ServeDNSWithFinalizer(ctx context.Context, q *dns.Msg, meta *C.RequestMeta, finalize func(q, r *dns.Msg)) (*dns.Msg, error)
+}
+
 func (s *Server) ServeUDP(c net.PacketConn) error {
 	defer c.Close()
 
@@ -53,6 +59,18 @@ func (s *Server) ServeUDP(c net.PacketConn) error {
 
 	listenerCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	h, _ := handler.(finalizingHandler)
+	serve := func(q *dns.Msg, meta *C.RequestMeta) (*dns.Msg, error) {
+		if h != nil {
+			return h.ServeDNSWithFinalizer(listenerCtx, q, meta, truncateUDP)
+		}
+		r, err := handler.ServeDNS(listenerCtx, q, meta)
+		if err == nil && r != nil {
+			truncateUDP(q, r)
+		}
+		return r, err
+	}
 
 	readBuf := pool.GetBuf(64 * 1024)
 	defer readBuf.Release()
@@ -91,13 +109,12 @@ func (s *Server) ServeUDP(c net.PacketConn) error {
 			meta := C.NewRequestMeta(clientAddr)
 			meta.SetProtocol(C.ProtocolUDP)
 
-			r, err := handler.ServeDNS(listenerCtx, q, meta)
+			r, err := serve(q, meta)
 			if err != nil {
 				s.opts.Logger.Warn("handler err", zap.Error(err))
 				return
 			}
 			if r != nil {
-				r.Truncate(getUDPSize(q))
 				b, buf, err := pool.PackBuffer(r)
 				if err != nil {
 					s.opts.Logger.Error("failed to unpack handler's response", zap.Error(err), zap.Stringer("msg", r))
@@ -110,6 +127,11 @@ func (s *Server) ServeUDP(c net.PacketConn) error {
 			}
 		}()
 	}
+}
+
+// Read the size after resolution so plugins such as bufsize can lower it.
+func truncateUDP(q, r *dns.Msg) {
+	r.Truncate(getUDPSize(q))
 }
 
 func getUDPSize(m *dns.Msg) int {

@@ -57,6 +57,20 @@ func TestEmptyConsoleFailsClosed(t *testing.T) {
 	}
 }
 
+func TestConsoleExample(t *testing.T) {
+	raw, err := os.ReadFile("../docs/console.yaml")
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	raw = bytes.Replace(raw, []byte("password_hash: ''"), []byte("password: 'test-console-secret'"), 1)
+	require.NoError(t, os.WriteFile(path, raw, 0600))
+	cfg, _, err := loadConfig(path)
+	require.NoError(t, err)
+	require.Len(t, cfg.Servers, 1)
+	require.Empty(t, cfg.Servers[0].Name, "the v1.2.3 image rejects servers[].name")
+	_, err = validateConsole(cfg)
+	require.NoError(t, err)
+}
+
 func TestStrictConfig(t *testing.T) {
 	dir := t.TempDir()
 	main, sub := filepath.Join(dir, "main.yaml"), filepath.Join(dir, "extra.yaml")

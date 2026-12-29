@@ -19,6 +19,7 @@ type Event struct {
 	ServerID, UserID, Domain, Type, Protocol, RCode string
 	Latency                                         time.Duration
 	Rejected, Malformed                             bool
+	SummaryOnly                                     bool // Logging was disabled when this query started.
 	Details                                         *LogDetails
 }
 
@@ -382,7 +383,7 @@ func (s *Store) commit(batch []record) {
 		e.Type = strings.ToUpper(e.Type)
 		e.RCode = strings.ToUpper(e.RCode)
 		e.Latency = max(e.Latency, 0)
-		if s.opts.LogEnabled && !e.Rejected && !e.Malformed && e.cache.Name == "" && !e.Time.Before(lc) {
+		if s.opts.LogEnabled && !e.SummaryOnly && !e.Rejected && !e.Malformed && e.cache.Name == "" && !e.Time.Before(lc) {
 			hour := s.logs.period(e.Time)
 			logs[hour] = append(logs[hour], *e)
 		}

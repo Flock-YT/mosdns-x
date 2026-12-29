@@ -27,7 +27,7 @@ plugins:
 
 servers:
   - exec: resolve
-    name: 主服务  # 可选，省略时面板显示 exec。名称不参与服务标识。
+    # name: 主服务  # v1.2.4 起可用，v1.2.3 请保留注释。
     # 直连时两个监听使用 public_url 中的端口，分别开放 TCP 和 UDP。
     listeners:
       - protocol: doh
@@ -39,7 +39,7 @@ servers:
         cert: ./fullchain.pem
         key: ./privkey.pem
 
-  # 如需第二个服务，取消以下注释并核对端口。普通 DNS 不校验 DoH 用户凭证。
+  # 使用支持多服务统计的版本时，可取消以下注释并核对端口。普通 DNS 不校验 DoH 用户凭证。
   # - exec: resolve
   #   name: 本机服务
   #   listeners:
