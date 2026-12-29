@@ -114,11 +114,7 @@ func (paths socketPaths) add(field, addr string, proxy bool) error {
 	if strings.HasPrefix(addr, "@") {
 		return nil
 	}
-	dir, name := filepath.Split(addr)
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = resolved
-	}
-	key, err := filepath.Abs(filepath.Join(dir, name))
+	key, err := socketPath(addr)
 	if err != nil {
 		return fmt.Errorf("%s: %w", field, err)
 	}

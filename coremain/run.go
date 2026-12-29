@@ -184,7 +184,7 @@ func loadConfig(filePath string) (*Config, string, error) {
 	// AllSettings drops nulls and empty maps. InConfig sees empty maps but
 	// only AllKeys distinguishes an explicit null from an omitted section.
 	if cfg.Console == nil && (v.InConfig("console") || slices.Contains(keys, "console")) {
-		return nil, "", fmt.Errorf("console requires public_url")
+		return nil, "", fmt.Errorf("console must contain administrator settings")
 	}
 	if c := cfg.Console; c != nil && !filepath.IsAbs(c.DataDir) {
 		if c.DataDir == "" {

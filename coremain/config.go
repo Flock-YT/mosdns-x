@@ -66,6 +66,7 @@ type PluginConfig struct {
 }
 
 type ServerConfig struct {
+	Name      string                  `yaml:"name"`
 	Exec      string                  `yaml:"exec"`
 	Timeout   uint                    `yaml:"timeout"` // (sec) query timeout.
 	Listeners []*ServerListenerConfig `yaml:"listeners"`

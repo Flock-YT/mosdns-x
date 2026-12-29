@@ -5,10 +5,16 @@ const now = () => Math.floor(Date.now()/1000)
 const start = now()
 const day = 86400
 const publicURL = 'https://dns.example.invalid:8443/dns-query'
+const servers = [
+  {serverId:'main',name:'主服务',hasDoH:true},
+  {serverId:'lan',name:'内网服务',hasDoH:false},
+]
 const listeners = [
   {service:'panel', network:'tcp', addr:'127.0.0.1:9090'},
-  {service:'dns', network:'tcp', addr:':8443'},
-  {service:'dns', network:'udp', addr:':8443'},
+  {service:'dns', serverId:'main',protocol:'DoH',network:'tcp', addr:':8443'},
+  {service:'dns', serverId:'main',protocol:'DoH3',network:'udp', addr:':8443'},
+  {service:'dns', serverId:'main',protocol:'UDP',network:'udp', addr:'127.0.0.1:5353'},
+  {service:'dns', serverId:'lan',protocol:'TCP',network:'tcp', addr:'192.168.1.1:53'},
 ]
 const storage = {bytes:17659800,freeBytes:28041894424,dropped:0,lastError:'',lastDrop:0}
 export const session = shallowRef(null)
@@ -16,7 +22,7 @@ export const booting = ref(true)
 export const bootError = ref('')
 export const errorText = e => e.message
 export function initSession() {
-  session.value = {publicURL, listeners, csrf:''}
+  session.value = {publicURL, servers, listeners, csrf:''}
   booting.value = false
 }
 
@@ -49,10 +55,13 @@ for (let m=0;m<7*1440;m++){
   for(let i=0;i<count;i++){
     const r=random()
     const userIndex=(m>=427 && m<467 && i%3!==0)||r<.35?0:r<.62?1:r<.8?2:r<.92?3:4
+    const lan = i%5===4
+    const plain = lan || i%7===6
     events.push({
-      time:start-m*60-Math.floor(60*i/count),userId:users[userIndex].id,
+      serverId:lan?'lan':'main',
+      time:start-m*60-Math.floor(60*i/count),userId:plain?'':users[userIndex].id,
       domain:domains[random()<.5?userIndex:Math.floor(random()*domains.length)],
-      protocol:i%3?'DoH2':'DoH3', type:['A','A','AAAA','A','AAAA','HTTPS','MX'][i%7],
+      protocol:lan?'TCP':plain?'UDP':i%3?'DoH2':'DoH3', type:['A','A','AAAA','A','AAAA','HTTPS','MX'][i%7],
       rcode:random()<.006?'SERVFAIL':random()<.024?'NXDOMAIN':'NOERROR',
       latencyMs:Math.floor(random()**3*482)/10+.2,
     })
@@ -60,6 +69,7 @@ for (let m=0;m<7*1440;m++){
 }
 // Use reserved documentation addresses to simulate public clients offline.
 function demoIP({userId,time}) {
+  if(!userId) return '192.168.1.'+(time%18+2)
   const i = time % (userId === 'demo-0' ? 23 : 5)
   return i % 2 ? '2001:db8:21:abcd::' + i : '192.0.2.' + (i+1)
 }
@@ -86,18 +96,34 @@ function withDetails(row) {
   }
   return { ...row, details }
 }
-function query(params, logs, clientIPs = false) {
+function query(params, logs, clientIPs = false, plainIPs = false) {
+  const server=clientIPs?null:params.get('serverId')
+  if(server!==null && !servers.some(s=>s.serverId===server))throw Error('服务不存在，请重新选择服务')
   const from=+params.get('from'), to=+params.get('to')
   const user=params.get('userId'), domain=params.get('domain')?.toLowerCase()
   const type=params.get('type'), code=params.get('rcode')
   const cutoff=Math.max(from,logs?logsSince:statsSince, now()-day*(logs?settings.logDays:settings.statsDays))
   const all=events.filter(e=>e.time>=cutoff && e.time<to && !(logs?e.skipLog:false))
-  const rows=all.filter(e=>
+  const scoped=server?all.filter(e=>e.serverId===server):all
+  const rows=scoped.filter(e=>
     (!user || e.userId===user) && (!type || type===e.type) && (!code || code===e.rcode) &&
     (!domain || (domain.startsWith('=') ? e.domain===domain.slice(1) : e.domain.includes(domain))))
+  if(plainIPs) {
+    const byIP = new Map()
+    for(const row of rows) {
+      if(row.userId) continue
+      const ip=demoIP(row), key=row.serverId+'/'+ip
+      if(!byIP.has(key)) byIP.set(key,{serverId:row.serverId,ip,requests:0})
+      byIP.get(key).requests++
+    }
+    const list=[...byIP.values()].sort((a,b)=>b.requests-a.requests||a.serverId.localeCompare(b.serverId)||a.ip.localeCompare(b.ip))
+    const offset=(Number(params.get('page')||1)-1)*10
+    return {items:list.slice(offset,offset+10),total:list.length,from:Math.min(cutoff,to),to,storage}
+  }
   if(clientIPs) {
     const byUser=new Map(users.map(u=>[u.id,new Map()]))
     for(const row of rows) {
+      if(!row.userId) continue
       if(!byUser.has(row.userId)) byUser.set(row.userId,new Map())
       const ips=byUser.get(row.userId), ip=demoIP(row)
       ips.set(ip,(ips.get(ip)||0)+1)
@@ -126,16 +152,17 @@ function query(params, logs, clientIPs = false) {
     heatmap[24*date.getDay()+date.getHours()].count++
     bin(e).total++
     sum+=e.latencyMs
-    add(groups.users,e.userId)
+    if(e.userId) add(groups.users,e.userId)
     add(groups.domains,e.domain)
     add(groups.types,e.type)
     add(groups.rcodes,e.rcode)
     add(groups.protocols,e.protocol)
     if(e.rcode==='SERVFAIL'){bin(e).failed++;add(groups.failures,e.domain)}
   }
-  for(let i=0;i<all.length;i+=467){bin(all[i]).rejected++;rejected++}
+  const authorized=scoped.filter(e=>e.userId)
+  for(let i=0;i<authorized.length;i+=467){bin(authorized[i]).rejected++;rejected++}
   const result={
-    trend,heatmap,rejected,liveQps:events.filter(e=>e.time>now()-10).length/10,
+    trend,heatmap,rejected,liveQps:events.filter(e=>(!server||e.serverId===server) && e.time>now()-10).length/10,
     total:rows.length,active:Object.keys(groups.users).length,failed:groups.rcodes.SERVFAIL||0,
     avgMs:sum/(rows.length||1),malformed:Math.floor(rejected/11),
     p95Ms:rows.map(e=>e.latencyMs).sort((a,b)=>a-b)[Math.floor(rows.length*.95)]||0,
@@ -150,9 +177,10 @@ function query(params, logs, clientIPs = false) {
 
 export async function api(path,method='GET',body={}) {
   const [route,search]=path.split('?')
-  if(route==='login')return {publicURL,listeners,csrf:''}
+  if(route==='login')return {publicURL,servers,listeners,csrf:''}
   if(route==='logout')return {}
   if(route==='summary'||route==='logs')return query(new URLSearchParams(search),route==='logs')
+  if(route==='security/non-doh-ips')return query(new URLSearchParams(search),true,false,true)
   if(route==='security/client-ips')return query(new URLSearchParams(search),true,true)
   if(route==='audit')return {entries:[...entries]}
   if(route==='settings'){

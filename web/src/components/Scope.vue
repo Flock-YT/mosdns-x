@@ -3,8 +3,9 @@ import { computed, ref } from 'vue'
 import { ArrowLeft, CalendarDays, CalendarClock, X, FilterX, UserRound, Globe2 } from '@lucide/vue'
 import {
   page, interval, range, previousPeriod, backToPeriod, setPeriod, setCustom, selectedUser, selectedDomain,
-  clearFilters, filtered, userName, settings,
+  clearFilters, filtered, userName, settings, selectedServer,
 } from '../state'
+import ServerSelect from './ServerSelect.vue'
 import { datetime, span } from '../format'
 import DialogBox from './DialogBox.vue'
 
@@ -37,8 +38,11 @@ function submit() {
   <div class="scope">
     <div class="split">
       <div class="cluster period">
-        <button v-if="previousPeriod" class="link" @click="backToPeriod"><ArrowLeft :size="15" />返回原时段</button>
-        <CalendarDays v-else />{{ span(interval.from, interval.to) }}
+        <ServerSelect v-if="page!=='security' && page!=='users'" v-model="selectedServer" />
+        <span class="cluster">
+          <button v-if="previousPeriod" class="link" @click="backToPeriod"><ArrowLeft :size="15" />返回原时段</button>
+          <CalendarDays v-else />{{ span(interval.from, interval.to) }}
+        </span>
       </div>
       <div class="picker" role="group" aria-label="查询时段">
         <button v-for="(item, i) in presets" :key="item" :aria-pressed="range===item" @click="setPeriod(item)">
@@ -75,7 +79,7 @@ function submit() {
 .filters .tag {overflow-wrap:anywhere;max-width:100%;background:var(--paper);box-shadow:var(--shadow);border:1px solid var(--border);font-size:13px;padding:6px 9px}
 .query-note .link {font-size:12px;margin-left:4px}
 @media(max-width:700px){
- .period {order:2;font-size:12px}
+ .period {font-size:12px}
  .picker {width:100%}
  .picker button {flex:1;padding-inline:3px}
  .split {gap:8px}

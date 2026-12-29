@@ -422,7 +422,7 @@ func TestLogsIncludeWriteFailureEvenWhenEmpty(t *testing.T) {
 	c, dir := setup(t)
 	defer c.Close()
 	b := login(t, c, testPassword)
-	require.NoError(t, os.Remove(filepath.Join(dir, "statistics", "logs")))
+	require.NoError(t, os.Remove(filepath.Join(dir, statisticsDir, "logs")))
 	now := time.Now()
 	c.Stats().Record(dnsstats.Event{Time: now, UserID: "user", Domain: "hidden.test", Type: "A", Protocol: "DoH", RCode: "NOERROR"})
 	for _, query := range []string{fmt.Sprintf("from=%d&to=%d", now.Unix()-1, now.Unix()+1), "from=1&to=2"} {

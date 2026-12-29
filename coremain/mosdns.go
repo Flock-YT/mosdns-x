@@ -94,9 +94,14 @@ func runMosdns(ctx context.Context, cfg *Config) (retErr error) {
 	}
 
 	defer func() { retErr = errors.Join(retErr, m.shutdown()) }()
+	var catalog []console.Server
 	if cfg.Console != nil {
+		catalog, err = consoleServers(cfg.Servers)
+		if err != nil {
+			return err
+		}
 		m.consolePath = base
-		if err := m.openConsole(cfg.Console, cfg.Servers); err != nil {
+		if err := m.openConsole(cfg.Console, cfg.Servers, catalog); err != nil {
 			return fmt.Errorf("console: %w", err)
 		}
 	}
@@ -165,7 +170,11 @@ func runMosdns(ctx context.Context, cfg *Config) (retErr error) {
 		m.monitorCaches()
 	}
 	for i, sc := range cfg.Servers {
-		if err := m.startServers(&sc); err != nil {
+		var id string
+		if m.console != nil {
+			id = catalog[i].ID
+		}
+		if err := m.startServers(&sc, id); err != nil {
 			return fmt.Errorf("failed to start server #%d, %w", i, err)
 		}
 	}

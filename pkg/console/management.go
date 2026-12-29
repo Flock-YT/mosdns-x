@@ -44,6 +44,9 @@ func checkName(cfg config, id, name string) error {
 }
 
 func (c *Console) revealLink(r *request) (any, error) {
+	if c.publicURL == "" {
+		return nil, invalid("未启用 DoH，无法查看用户链接")
+	}
 	s := c.current.Load()
 	rec, ok := s.Users[r.PathValue("id")]
 	if !ok {
@@ -58,6 +61,9 @@ func (c *Console) revealLink(r *request) (any, error) {
 }
 
 func (c *Console) editUser(r *request) (any, error) {
+	if c.publicURL == "" {
+		return nil, invalid("未启用 DoH，无法管理用户")
+	}
 	cfg := c.current.Load().clone()
 	id := r.PathValue("id")
 	rec, exists := cfg.Users[id]
@@ -264,7 +270,16 @@ func (c *Console) usage(r *request) (any, error) {
 	}
 	from, to := time.Unix(first, 0), time.Unix(last, 0)
 	id, domain := params.Get("userId"), params.Get("domain")
-	if r.Pattern == "GET "+apiPath+"security/client-ips" {
+	publicIPs := r.Pattern == "GET "+apiPath+"security/client-ips"
+	nonDoH := r.Pattern == "GET "+apiPath+"security/non-doh-ips"
+	scope := dnsstats.Scope{UserID: id, Domain: domain}
+	if !publicIPs && params.Has("serverId") {
+		scope.ServerID = params.Get("serverId")
+		if len(params["serverId"]) != 1 || scope.ServerID == "" || !slices.ContainsFunc(c.servers, func(s Server) bool { return s.ID == scope.ServerID }) {
+			return nil, invalid("服务不存在，请重新选择服务")
+		}
+	}
+	if publicIPs || nonDoH {
 		page := 1
 		if params.Has("page") {
 			n, err := strconv.Atoi(params.Get("page"))
@@ -272,6 +287,11 @@ func (c *Console) usage(r *request) (any, error) {
 				return nil, invalid("请选择有效的页码")
 			}
 			page = n
+		}
+		if nonDoH {
+			result, err := c.stats.NonDoHRemoteIPs(r.Context(), from, to, scope.ServerID, page)
+			c.auditHealth(&result.Storage)
+			return result, err
 		}
 		var ids []string
 		if id == "" {
@@ -284,7 +304,7 @@ func (c *Console) usage(r *request) (any, error) {
 		return result, err
 	}
 	if r.Pattern == "GET "+apiPath+"summary" {
-		summary, err := c.stats.SummaryContext(r.Context(), from, to, id, domain)
+		summary, err := c.stats.SummaryFor(r.Context(), from, to, scope)
 		c.auditHealth(&summary.Storage)
 		return summary, err
 	}
@@ -296,7 +316,7 @@ func (c *Console) usage(r *request) (any, error) {
 		}
 		limit = n
 	}
-	page, err := c.stats.LogsContext(r.Context(), from, to, id, domain, params.Get("type"), params.Get("rcode"), params.Get("cursor"), limit)
+	page, err := c.stats.LogsFor(r.Context(), from, to, scope, params.Get("type"), params.Get("rcode"), params.Get("cursor"), limit)
 	if errors.Is(err, dnsstats.ErrInvalidCursor) {
 		return nil, invalid("分页位置无效，请重新查询")
 	}

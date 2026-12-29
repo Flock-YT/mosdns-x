@@ -3,7 +3,7 @@
 [![CI](https://github.com/Flock-YT/mosdns-x/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Flock-YT/mosdns-x/actions/workflows/test.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
-**按用户管理 DNS 访问权限，查看每位用户的解析记录。** 管理员为每位用户生成一条加密 DNS 专属链接。同一人的手机和电脑共用链接，查询量合并统计。停用某位用户时，其他用户仍可正常解析。
+**在同一个面板按服务查看 DNS 查询量、排行榜和日志。** 服务和监听仍由配置文件定义。使用 DoH 时，管理员可以为每位用户生成一条加密 DNS 专属链接。同一人的手机和电脑共用链接，查询量合并统计。停用某位用户时，其他用户仍可正常解析。
 
 [Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) · [下载发行包](https://github.com/Flock-YT/mosdns-x/releases) · [部署与升级](docs/deployment.md) · [控制台配置](docs/console.md) · [更新日志](CHANGELOG.md) · [参与开发](CONTRIBUTING.md)
 
@@ -22,7 +22,7 @@
 
 ![查询日志中的请求 IP、实际转发的上游、缓存命中、CNAME 链、ECS 和各记录的 TTL](docs/images/logs.png)
 
-![安全监控中各用户的公网 IP 数量和每个地址的请求数](docs/images/security.png)
+![安全监控中的用户公网 IP 和非 DoH 来源 IP 访问次数](docs/images/security.png)
 
 </details>
 
@@ -34,12 +34,14 @@
 | --- | --- | --- |
 | 常规 DNS 转发 | 插件流水线，支持 UDP、TCP、DoT、DoQ、DoH 和 DoH3 | 省略 `console` 时保留原监听方式 |
 | 多用户接入 | 通过配置和插件设置规则 | 可选单管理员控制台，按专属链接识别用户，可自定义、更换或复制链接，也可停用或删除用户 |
-| 排查异常流量 | 日志、指标及查询统计插件 | 内置趋势、热力图、失败排行、按用户和域名联动查询、上游转发详情、各用户公网 IP 统计、管理审计 |
+| 排查异常流量 | 日志、指标及查询统计插件 | 按服务、用户和域名联动查询，展示趋势、热力图、失败排行、转发详情、来源 IP 统计和管理审计 |
 | 数据保留 | 按日志和插件配置管理 | 可单独关闭查询明细，网页调整明细与汇总保留期，默认 7 天和 30 天 |
 | 转发与缓存 | 并行转发与缓存插件 | 增加智能上游选择、分支负载调度、活跃缓存续期和 ECS 缓存 |
 | 规则维护 | 既有配置与匹配机制 | 增加参数展开、请求标签、IP 信息标记、热门域名记录 |
 
-> **迁移前请先选定访问模式。** 添加 `console` 后，整个实例只接收携带有效凭证的 DoH 和 DoH3 请求，本机和内网也一样。普通 DNS 监听不能与该模式混用。需要同时提供两类服务时，请使用独立实例，并将普通 DNS 限制在可信网络。
+> **启用控制台后请检查各监听的访问范围。** DoH、DoH3 和可信 HTTP 回源仍逐次验证用户凭证。UDP、TCP、DoT、DoQ 可与它们共存，这些入口不验证用户链接。请通过绑定地址、网络隔离和防火墙限制来源，避免开放递归解析。
+
+可在 `servers[]` 中添加 `name`。未填写时面板显示 `exec`，同名服务自动编号。纯非 DoH 部署可省略 `console.public_url`。参见[多服务配置与统计](docs/console.md#multi-server)。
 
 ## 快速部署
 
@@ -56,7 +58,7 @@ cd mosdns-x
 
 **仅试用普通 DNS** 时直接执行 `./mosdns start -c config.yaml`。包内默认配置只监听本机 `127.0.0.1:5533`，可在另一个终端运行 `dig @127.0.0.1 -p 5533 example.org` 验证。
 
-**使用 Web 控制台** 时，从 v1.1.1 或 v1.2.0 升级可沿用数据目录，请先核对面板和 DNS 端口。从 v1.1.0 及更早版本升级需[备份并准备空数据目录](docs/console.md#配置与升级)。
+**使用 Web 控制台** 时，从使用相同管理库的旧版本升级可沿用用户、链接和设置。首次启用多服务统计时，查询明细、汇总和 IP 统计从零开始，旧文件保留在原目录。从 v1.1.0 及更早版本升级需[备份并准备空数据目录](docs/console.md#配置与升级)。
 
 **由 Caddy 或 Nginx 管理证书**时，参见[可信反向代理配置](docs/console.md#proxy)。代理对外提供 HTTPS，面板和 DNS 可分别通过回环地址、[Docker 私网](docs/deployment.md#proxy-docker)或 Unix 套接字接收 HTTP 请求。所有 DNS 入口都采用该模式时，mosdns-x 无需挂载证书和私钥，仍会逐次校验 Token。v1.2.3 不支持该模式。
 

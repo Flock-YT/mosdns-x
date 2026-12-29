@@ -89,6 +89,7 @@ func (c *Console) routes() {
 	add("GET", "summary", c.usage)
 	add("GET", "logs", c.usage)
 	add("GET", "security/client-ips", c.usage)
+	add("GET", "security/non-doh-ips", c.usage)
 	c.router.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, &apiError{404, "未找到该接口"})
 	})
@@ -194,7 +195,7 @@ func (r *request) setCookie(value string) {
 }
 
 func (c *Console) getSession(r *request) (any, error) {
-	return map[string]any{"csrf": r.session.csrf, "publicURL": c.publicURL, "listeners": c.listeners}, nil
+	return map[string]any{"csrf": r.session.csrf, "publicURL": c.publicURL, "listeners": c.listeners, "servers": c.servers}, nil
 }
 
 // One global budget for the single administrator. Forwarding headers cannot

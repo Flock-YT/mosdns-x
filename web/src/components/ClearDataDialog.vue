@@ -36,7 +36,7 @@ async function clearData() {
   <DialogBox :busy="busy" :title="'确认清除' + clearLabels[target]" @close="emit('close')">
     <div class="stack">
       <div class="notice warn"><Database/>
-        <span>将清除所有用户的全部{{ clearLabels[target] }}，包括今天的数据，不受筛选条件限制。<template v-if="target !== 'stats'">用户公网 IP 记录也会清除。</template><template v-if="target === 'logs'">汇总统计将保留。</template><template v-else-if="target === 'stats'">查询明细及用户公网 IP 记录将保留。</template>此操作无法撤销。</span>
+        <span>将清除所有服务的全部{{ clearLabels[target] }}，包括今天的数据，不受筛选条件限制。<template v-if="target !== 'stats'">来源 IP 记录也会清除。</template><template v-if="target === 'logs'">汇总统计将保留。</template><template v-else-if="target === 'stats'">查询明细及来源 IP 记录将保留。</template>此操作无法撤销。</span>
       </div>
       <div v-if="error" class="notice danger" role="alert">{{ error }}</div>
       <div class="actions">

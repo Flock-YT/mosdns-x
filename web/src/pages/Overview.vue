@@ -2,7 +2,7 @@
 import { defineAsyncComponent, computed } from 'vue'
 import { ArrowRight, Activity, Clock3, UsersRound, ShieldX, CircleGauge, Timer, TriangleAlert, ArrowUpRight, Zap, Plus } from '@lucide/vue'
 import RankList from '../components/RankList.vue'
-import { summary, users, showAddUser, filtered, interval, setCustom, go, selectedUser, selectedDomain, userName, selectUser } from '../state'
+import { summary, users, showAddUser, scopeHasDoH, selectedServer, interval, setCustom, go, selectedUser, selectedDomain, userName, selectUser } from '../state'
 import { bucketBounds, num, short, period, ms, percent, span } from '../format'
 const Trend = defineAsyncComponent(() => import('../components/Trend.vue'))
 const data = computed(() => summary.value!)
@@ -36,21 +36,22 @@ function inspect() {
             <div class="faded">峰值 {{ num(peak.count) }} 次 / {{ period(peak.to-peak.from) }}</div>
             <button class="btn" @click="inspect">{{ zoom ? '分析峰值' : '查看日志' }} <ArrowRight /></button>
           </template>
-          <template v-else>
+          <template v-else-if="scopeHasDoH">
             <button v-if="!users.length" class="btn" @click="showAddUser=true"><Plus />添加第一位用户</button>
             <a v-else class="btn" href="#users">查看用户<ArrowRight /></a>
           </template>
+          <a v-else class="btn" href="#logs">查看日志<ArrowRight/></a>
         </div>
         <Trend v-if="peak" :data="data.trend" kind="total" hero />
         <div v-else class="start">
-          <div class="target"><UsersRound :size="35"/></div>
-          <strong>{{ !users.length?'尚未添加用户':'当前时段暂无查询' }}</strong>
+          <div class="target"><UsersRound v-if="scopeHasDoH" :size="35"/><Globe2 v-else :size="35"/></div>
+          <strong>{{ scopeHasDoH && !users.length?'尚未添加用户':'当前时段暂无查询' }}</strong>
         </div>
       </div>
-      <div class="metrics">
-        <div><UsersRound/><span>活跃用户</span><b>{{ num(data.active) }}<small>人</small></b></div>
+      <div class="metrics" :class="{plain: !scopeHasDoH}">
+        <div v-if="scopeHasDoH"><UsersRound/><span>活跃用户</span><b>{{ num(data.active) }}<small>人</small></b></div>
         <div><Clock3/><span>平均耗时</span><b>{{ data.total ? ms(data.avgMs) : '—' }}<small>ms</small></b></div>
-        <a href="#security"><ShieldX/><span>{{ filtered?'全局拒绝':'授权拒绝' }}</span><b>{{ short(data.rejected) }}<small>次</small></b></a>
+        <a v-if="scopeHasDoH" href="#security"><ShieldX/><span>授权拒绝</span><b>{{ short(data.rejected) }}<small>次</small></b></a>
       </div>
     </div>
     <div v-if="peak" class="insight cluster" aria-live="polite">
@@ -58,19 +59,19 @@ function inspect() {
       <div class="grow cluster wrap">
         <span>峰值时段 <strong>{{ span(peak.from,peak.to) }}</strong></span>
         <span v-if="selectedUser && data.domains.length">热门域名 <strong>{{ data.domains[0].name }}</strong> · {{ percent(data.domains[0].count, data.total) }}</span>
-        <span v-else-if="data.users.length">查询最多
+        <span v-else-if="scopeHasDoH && data.users.length">查询最多
           <button class="link wrap" @click="selectUser(data.users[0].name)">{{ userName(data.users[0].name) }}<ArrowUpRight :size="14"/></button>
-          占 {{ percent(data.users[0].count, data.total) }}
+          占总查询量 {{ percent(data.users[0].count, data.total) }}
         </span>
       </div>
       <a class="link" href="#analysis">流量分析<ArrowUpRight :size="15"/></a>
     </div>
-    <div class="grid two">
-      <RankList kind="users" :rows="data.users" :total="data.total" :limit="5"/>
+    <div class="grid" :class="{two:scopeHasDoH}">
+      <RankList v-if="scopeHasDoH" kind="users" :rows="data.users" :total="data.total" :limit="5"/>
       <RankList kind="domains" :rows="data.domains" :total="data.total" :limit="5"/>
     </div>
     <div class="grid more">
-      <a class="panel row" href="#analysis"><span class="tile mint"><Activity/></span><div><small>全局近 10 秒 QPS</small><h2>{{ num(data.liveQps ?? 0) }}</h2></div></a>
+      <a class="panel row" href="#analysis"><span class="tile mint"><Activity/></span><div><small>{{ selectedServer ? '' : '全局' }}近 10 秒 QPS</small><h2>{{ num(data.liveQps ?? 0) }}</h2></div></a>
       <a class="panel row" href="#analysis"><span class="tile"><CircleGauge/></span><div><small>时段平均 QPS</small><h2>{{ speed }}</h2></div><ArrowUpRight class="push"/></a>
       <a class="panel row" href="#logs"><span class="tile violet"><Timer/></span><div><small>P95 解析耗时</small><h2>{{ data.total ? ms(data.p95Ms) + ' ms' : '—' }}</h2></div><ArrowUpRight class="push"/></a>
       <a class="panel row" href="#ranking/failures"><span class="tile sand"><TriangleAlert/></span><div><small>解析失败率</small><h2>{{ percent(data.failed,data.total) }}</h2></div><ArrowUpRight class="push"/></a>
@@ -89,6 +90,7 @@ function inspect() {
 .intro .btn{font-weight:630;background:var(--mint);border:0;color:#092b37;gap:14px;margin-top:22px;padding:10px 15px}
 .intro .btn:hover{background:#b5fff0}
 .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:19px 0;background:#020c261f;border-top:1px solid #deeaff23}
+.metrics.plain{grid-template-columns:1fr}
 .metrics > *{display:flex;align-items:center;justify-content:center;gap:10px;padding:0 7px;line-height:1.35}
 .metrics > *+* {border-left:1px solid #e3ebff30}
 .metrics b{font-size:20px;letter-spacing:-.25px;white-space:nowrap}

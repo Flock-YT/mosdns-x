@@ -2,18 +2,21 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from '@lucide/vue'
 import { api, errorText, type ClientIPPage } from '../api'
-import { interval, queryString, refreshVersion, settings, userName } from '../state'
+import { interval, queryString, refreshVersion, settings, userName, serverName } from '../state'
 import { num, span } from '../format'
 
-const props = defineProps<{ userId?: string }>()
+const props = defineProps<{ userId?: string; serverId?: string }>()
+// An empty server selection means all non-DoH listeners. An absent
+// serverId keeps the independent public IP view, grouped by DoH user.
+const nonDoH = computed(() => props.serverId !== undefined)
 const expanded = ref('')
 const page = ref(1)
 const data = shallowRef<ClientIPPage>()
 const error = ref('')
 const pages = computed(() => Math.max(1, Math.ceil((data.value?.total || 0) / 10)))
 const retry = ref(0)
-watch([interval, refreshVersion, () => props.userId], () => { page.value = 1 })
-watch([interval, refreshVersion, () => props.userId, page, retry], async (_, __, cleanup) => {
+watch([interval, refreshVersion, () => props.userId, () => props.serverId], () => { page.value = 1 })
+watch([interval, refreshVersion, () => props.userId, () => props.serverId, page, retry], async (_, __, cleanup) => {
   const controller = new AbortController()
   cleanup(() => controller.abort())
   expanded.value = ''
@@ -22,8 +25,10 @@ watch([interval, refreshVersion, () => props.userId, page, retry], async (_, __,
   const params = queryString(false)
   params.set('page', String(page.value))
   if (props.userId) params.set('userId', props.userId)
+  if (props.serverId) params.set('serverId', props.serverId)
+  const route = nonDoH.value ? 'security/non-doh-ips?' : 'security/client-ips?'
   try {
-    const result = await api<ClientIPPage>('security/client-ips?' + params, 'GET', undefined, controller.signal)
+    const result = await api<ClientIPPage>(route + params, 'GET', undefined, controller.signal)
     if (controller.signal.aborted) return
     if (page.value > 1 && !result.items.length) page.value = 1
     else data.value = result
@@ -38,13 +43,20 @@ watch([interval, refreshVersion, () => props.userId, page, retry], async (_, __,
     <div v-if="error" role="alert" class="cluster red-text">
       {{ error }} <button class="link" @click="retry++">重试</button>
     </div>
-    <small v-else-if="!data" role="status">正在读取公网 IP…</small>
+    <small v-else-if="!data" role="status">正在读取 IP…</small>
     <template v-else>
       <div v-if="!userId" class="split small period">
         <span>{{ data.from < data.to ? span(data.from, data.to) : '所选时段已超出明细保留期' }}</span>
         <span v-if="settings">{{ settings.logEnabled ? '' : '已停止记录新明细 · ' }}明细保留 {{ settings.logDays }} 天</span>
       </div>
-      <small v-if="!data.items.length">{{ userId ? '此时段没有公网 IP 记录' : '暂无用户' }}</small>
+      <small v-if="!data.items.length">{{ nonDoH ? '此时段没有非 DoH 来源 IP 记录' : userId ? '此时段没有公网 IP 记录' : '暂无用户' }}</small>
+      <template v-else-if="nonDoH">
+        <div class="source small"><span>服务</span><span>来源 IP（含内网）</span><span>访问次数</span></div>
+        <div class="source" v-for="row in data.items" :key="row.serverId + '/' + row.ip">
+          <b>{{ serverName(row.serverId!) }}</b><code class="wrap">{{ row.ip }}</code>
+          <b class="count">{{ num(row.requests) }} 次</b>
+        </div>
+      </template>
       <template v-else-if="userId">
         <div class="address small"><span>公网 IP 地址</span><span>请求数</span></div>
         <div class="address" v-for="row in data.items" :key="row.ip">
@@ -67,8 +79,8 @@ watch([interval, refreshVersion, () => props.userId, page, retry], async (_, __,
           <ClientIPs v-if="expanded === row.userId" :user-id="row.userId"/>
         </template>
       </template>
-      <nav v-if="pages > 1" class="split" :aria-label="userId ? '公网 IP 分页' : '用户分页'">
-        <small>共 {{ num(data.total) }} {{ userId ? '个地址' : '位用户' }} · 第 {{ page }} / {{ pages }} 页</small>
+      <nav v-if="pages > 1" class="split" :aria-label="nonDoH ? '非 DoH 来源 IP 分页' : userId ? '公网 IP 分页' : '用户分页'">
+        <small>共 {{ num(data.total) }} {{ nonDoH ? '条记录' : userId ? '个地址' : '位用户' }} · 第 {{ page }} / {{ pages }} 页</small>
         <div class="cluster">
           <button class="btn" :disabled="page === 1" @click="page--"><ChevronLeft/>上一页</button>
           <button class="btn" :disabled="page === pages" @click="page++">下一页<ChevronRight/></button>
@@ -80,10 +92,13 @@ watch([interval, refreshVersion, () => props.userId, page, retry], async (_, __,
 
 <style scoped>
 .period {margin-bottom:14px}
-.account,.address {display:grid;align-items:center;gap:10px;width:100%;padding:12px 10px;font-size:13px;text-align:right;overflow-wrap:anywhere}
+.account,.address,.source {display:grid;align-items:center;gap:10px;width:100%;padding:12px 10px;font-size:13px;text-align:right;overflow-wrap:anywhere}
 .account {grid-template-columns:minmax(0,2fr) minmax(76px,1fr) minmax(90px,1fr) 76px}
 .account > :first-child,.address > :first-child {text-align:left}
-.account.small,.sub {background:var(--bg);border-radius:9px}
+.source{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) minmax(65px,auto);text-align:left}
+.source > :last-child{text-align:right}
+.source + .source{border-bottom:1px solid var(--line)}
+.source.small,.account.small,.sub {background:var(--bg);border-radius:9px}
 .account.small,.address.small {font-size:12px;font-weight:550}
 button.account,.address+.address {border-bottom:1px solid var(--line)}
 .account:hover:not(:disabled),.account[aria-expanded=true] {background:var(--wash);border-radius:9px;border-color:transparent}

@@ -19,7 +19,7 @@ python3 -m unittest discover -s scripts
 
 - `go generate ./web` 执行 `npm ci`、类型检查、Vite 构建与压缩。前端变更需要一起提交 `web/static`。不要手工编辑压缩文件。
 - 浏览器打开 `release/preview.html` 即可查看离线模拟数据。更新截图时安装 Chrome 或 Chromium，执行 `python3 scripts/screenshots.py`。非标准路径可设置 `CHROME`。脚本使用临时浏览器配置，仅渲染离线页面。提交前确认中文字体、图表和底部内容完整。
-- 容器验证需要 Docker、Compose、OpenSSL 和 curl。在空闲的本机端口 19090、18443 上运行下列检查。脚本使用独立临时目录和一次性密码，退出时清理测试容器。
+- 容器验证需要 Docker、Compose、OpenSSL、curl 和 Python 3。在空闲的本机端口 19090、18443 上运行下列检查。脚本使用独立临时目录和一次性密码，退出时清理测试容器。
 
 ```sh
 docker compose config -q

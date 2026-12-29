@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import { CircleAlert, History, UsersRound, Search, Plus, Pencil, Link2, KeyRound, Trash2, Play, Pause, ChevronRight } from '@lucide/vue'
 import { api, errorText, type User } from '../api'
 import {
-  users, summary, refresh, showAddUser, updateUser, go, selectedUser, selectedDomain, notify,
+  users, summary, refresh, showAddUser, updateUser, go, selectedServer, selectedUser, selectedDomain, notify,
 } from '../state'
 import { num, stamp } from '../format'
 import UserIcon from '../components/UserIcon.vue'
@@ -30,6 +30,7 @@ function open(key:Action,user:User){
   dialog.value={key,user}
 }
 function inspect(id:string,where:'logs'|'overview'){
+  selectedServer.value=''
   selectedUser.value=id
   selectedDomain.value=''
   go(where)

@@ -4,7 +4,7 @@ import {
   Activity, ArrowDown, Check, ChevronLeft, ChevronRight, Globe2, History,
   UsersRound, Search, ShieldCheck, TriangleAlert,
 } from '@lucide/vue'
-import { userName, go, rankingKind as kind, selectedUser, selectedDomain, selectUser, selectDomain, summary } from '../state'
+import { userName, go, scopeHasDoH, rankingKind as kind, selectedUser, selectedDomain, selectUser, selectDomain, summary } from '../state'
 import { num, percent, short } from '../format'
 import { distribution, rankPage, rankRows, rowsPerPage } from '../ranking'
 import Empty from '../components/Empty.vue'
@@ -19,7 +19,10 @@ const data = computed(() => summary.value!)
 const isUserRanking = computed(() => kind.value === 'users')
 const failed = computed(() => kind.value === 'failures')
 const selected = computed(() => isUserRanking.value ? selectedUser.value : selectedDomain.value)
-const total = computed(() => failed.value ? data.value.failed : data.value.total)
+const total = computed(() => isUserRanking.value
+  ? data.value.users.reduce((n,row)=>n+row.count,0)
+  : failed.value ? data.value.failed : data.value.total)
+const availableTabs = computed(() => tabs.filter(tab => tab.key !== 'users' || scopeHasDoH.value))
 const rows = computed(() => rankRows(data.value[kind.value], key => isUserRanking.value ? userName(key) : key))
 const chart = computed(() => distribution(rows.value, total.value))
 const query = ref('')
@@ -50,7 +53,7 @@ function logs(key: string) {
   <section class="panel board" aria-label="请求排行榜">
     <div class="toolbar">
       <nav aria-label="排行分类">
-        <a v-for="tab in tabs" :key="tab.key" :href="tab.href"
+        <a v-for="tab in availableTabs" :key="tab.key" :href="tab.href"
            :aria-current="kind === tab.key ? 'page' : undefined">
           <component :is="tab.icon" :size="18"/>{{ tab.label }}
           <span>{{ num(data[tab.key].length) }}</span>
@@ -64,7 +67,7 @@ function logs(key: string) {
 
     <div v-if="rows.length" class="breakdown">
       <div class="volume">
-        <div class="row"><Activity :size="16"/>{{ failed ? 'SERVFAIL 总量' : '查询总量' }}</div>
+        <div class="row"><Activity :size="16"/>{{ failed ? 'SERVFAIL 总量' : isUserRanking ? '用户查询量' : '查询总量' }}</div>
         <b :title="num(total)">{{ short(total) }}</b><small>次</small>
       </div>
       <div class="mix">

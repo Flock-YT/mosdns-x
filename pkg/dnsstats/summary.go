@@ -88,9 +88,9 @@ func writeStats(b *bolt.Bucket, _ uint32, events []record) error {
 		width := 8
 		switch {
 		case e.Rejected:
-			k = append(k, rejection)
+			k = append(append(k, rejection), e.ServerID...)
 		case e.Malformed:
-			k = append(k, malformed)
+			k = append(append(k, malformed), e.ServerID...)
 		case e.cache.Name != "":
 			k = append(append(k, cache), e.cache.Name...)
 			width = 24
@@ -206,6 +206,10 @@ func (a *aggregate) collect(k, v []byte) error {
 	}
 	point := &a.Trend[i]
 	n := be.Uint64(v)
+	// Anonymous counters have a server but no user or domain dimensions.
+	if (k[8] == rejection || k[8] == malformed) && a.match.server != "" && string(k[9:]) != a.match.server {
+		return nil
+	}
 	switch k[8] {
 	case cache:
 		if len(v) != 24 {
@@ -234,7 +238,9 @@ func (a *aggregate) collect(k, v []byte) error {
 		}
 		a.Total += n
 		point.Total += n
-		a.users.add(e.user, n)
+		if len(e.user) != 0 {
+			a.users.add(e.user, n)
+		}
 		a.types.add(e.qtype, n)
 		a.rcodes.add(e.rcode, n)
 		a.protocols.add(e.protocol, n)
@@ -294,13 +300,18 @@ func (a *aggregate) finish() Summary {
 	return a.Summary
 }
 
-// Summary reports whole minutes overlapping [from,to). Rejection, malformed
-// and cache counters are global. Only query metrics have user/domain keys.
+// Summary reports whole minutes overlapping [from,to) across all servers.
 func (s *Store) Summary(from, to time.Time, userID, domain string) (Summary, error) {
 	return s.SummaryContext(context.Background(), from, to, userID, domain)
 }
 
 func (s *Store) SummaryContext(ctx context.Context, from, to time.Time, userID, domain string) (Summary, error) {
+	return s.SummaryFor(ctx, from, to, Scope{UserID: userID, Domain: domain})
+}
+
+// SummaryFor keeps plugin counters global. Live QPS and anonymous counters
+// follow the server selection, independently of user and domain filters.
+func (s *Store) SummaryFor(ctx context.Context, from, to time.Time, scope Scope) (Summary, error) {
 	if err := s.commandContext(ctx, request{}); err != nil {
 		return Summary{}, err
 	}
@@ -318,7 +329,7 @@ func (s *Store) SummaryContext(ctx context.Context, from, to time.Time, userID, 
 	from = from.Truncate(time.Minute)
 	to = to.Add(time.Minute - time.Nanosecond).Truncate(time.Minute)
 	a := aggregate{
-		match: newFilter(userID, domain), from: from.Unix(), step: stepSeconds(int64(to.Sub(from) / time.Second)),
+		match: scope.filter(), from: from.Unix(), step: stepSeconds(int64(to.Sub(from) / time.Second)),
 		users: counts{}, types: counts{}, rcodes: counts{}, protocols: counts{},
 		domains: domainRanker{dir: s.dir, ctx: ctx, seed: maphash.MakeSeed()},
 		cache:   map[string]Cache{}, latency: map[uint32]uint64{},
@@ -329,7 +340,7 @@ func (s *Store) SummaryContext(ctx context.Context, from, to time.Time, userID, 
 		}
 	}()
 	a.Storage = s.storage()
-	a.LiveQPS = s.live.qps(s.now().Unix())
+	a.LiveQPS = s.live.qps(s.now().Unix(), scope.ServerID)
 	a.Trend = []Point{}
 	if empty {
 		a.Domains, a.Failures = []Count{}, []Count{}

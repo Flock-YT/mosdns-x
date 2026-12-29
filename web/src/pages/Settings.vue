@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { Check, CircleAlert, Database, Link2, Trash2, CalendarClock, HardDrive, LockKeyhole } from '@lucide/vue'
 import { api, session, errorText, type Settings } from '../api'
-import { settings, summary, notify } from '../state'
+import { settings, summary, notify, hasDoH, serverName } from '../state'
 import { listenerLabel, size } from '../format'
 import DialogBox from '../components/DialogBox.vue'
 import ClearDataDialog, { clearLabels, type ClearTarget } from '../components/ClearDataDialog.vue'
@@ -51,7 +51,7 @@ async function submit(){
           <b>记录查询明细</b>
           <button type="button" role="switch" aria-label="记录查询明细" :aria-checked="draft.logEnabled" @click="draft.logEnabled=!draft.logEnabled"><i/></button>
         </div>
-        <small>明细包含请求 IP、传入和转发的 ECS、上游地址、应答记录及缓存命中状态。安全监控中的用户公网 IP 统计随明细保留和清除。</small>
+        <small>明细包含请求 IP、传入和转发的 ECS、上游地址、应答记录及缓存命中状态。安全监控中的来源 IP 统计随明细保留和清除。</small>
         <div v-if="!draft.logEnabled" class="notice">已有明细保留至到期，汇总统计继续更新。</div>
         <div>
           <label for="detail-days">查询明细保留天数</label>
@@ -85,14 +85,14 @@ async function submit(){
       <section class="panel stack">
         <div class="split">
           <div class="row"><span class="tile mint"><Link2/></span><h2>服务监听</h2></div>
-          <a class="link" href="#users">管理用户</a>
+          <a v-if="hasDoH" class="link" href="#users">管理用户</a>
         </div>
         <div class="listeners">
           <div class="split" v-for="(listener,i) in session?.listeners" :key="i">
-            <span>{{ listenerLabel(listener) }} · {{ listener.network.toUpperCase() }}</span>
+            <span>{{ listener.serverId ? serverName(listener.serverId) + " · " : "" }}{{ listenerLabel(listener) }} · {{ listener.network.toUpperCase() }}</span>
             <code>{{ listener.addr }}</code>
           </div>
-          <div class="split">
+          <div v-if="hasDoH" class="split">
             <span>DoH 对外地址</span>
             <code>{{ session?.publicURL }}</code>
           </div>
@@ -136,7 +136,7 @@ async function submit(){
 .listeners > div + div {border-top:1px solid var(--line)}
 .listeners > div:first-child {padding-top:0}
 .listeners > div:last-child {padding-bottom:0}
-.listeners span {color:var(--dim);font-size:13px}
+.listeners span {overflow-wrap:anywhere;color:var(--dim);font-size:13px}
 .usage {background:var(--bg);border-radius:12px;padding:15px}
 .usage > div {flex:1}
 [role=switch]{border-radius:20px;background:var(--muted);width:44px;display:flex;padding:3px}

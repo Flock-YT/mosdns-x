@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, computed, ref } from 'vue'
 import { ChartSpline, Layers, CalendarRange } from '@lucide/vue'
-import { summary } from '../state'
+import { summary, selectedServer } from '../state'
 import { session } from '../api'
 import { num, percent, period } from '../format'
 import Empty from '../components/Empty.vue'
@@ -68,7 +68,7 @@ function inspect(k: string) { active.value = k }
           <div class="track" :class="{mint:k==='protocols',red:k==='rcodes'&&r.name==='SERVFAIL'}"><i :style="{width:100*r.count/data.total+'%'}"/></div>
         </div>
         <small v-if="!data[k].length">暂无数据</small>
-        <small v-else-if="k==='protocols' && session?.listeners.some(l=>l.service==='dns' && l.reverseProxy)">HTTP 回源时按代理上报的客户端协议统计，版本不明时记为 DoH。</small>
+        <small v-else-if="k==='protocols' && session?.listeners.some(l=>l.service==='dns' && l.reverseProxy && (!selectedServer || selectedServer===l.serverId))">HTTP 回源时按代理上报的客户端协议统计，版本不明时记为 DoH。</small>
       </section>
     </div>
     <section class="panel">

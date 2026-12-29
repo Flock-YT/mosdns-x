@@ -1,4 +1,4 @@
-// Package dnsstats records authorized external DNS queries and anonymous
+// Package dnsstats records external DNS queries and anonymous
 // rejection counters. Only query logs include client IPs, ECS and answer records.
 package dnsstats
 
@@ -15,11 +15,11 @@ import (
 )
 
 type Event struct {
-	Time                                  time.Time
-	UserID, Domain, Type, Protocol, RCode string
-	Latency                               time.Duration
-	Rejected, Malformed                   bool
-	Details                               *LogDetails
+	Time                                            time.Time
+	ServerID, UserID, Domain, Type, Protocol, RCode string
+	Latency                                         time.Duration
+	Rejected, Malformed                             bool
+	Details                                         *LogDetails
 }
 
 // Cache contains the increments from one cache instance over a sample period.
@@ -128,12 +128,12 @@ func (s *Store) Record(e Event) {
 	// another field. Malformed packets have only an anonymous counter.
 	switch {
 	case e.Rejected:
-		e = Event{Time: e.Time, Rejected: true}
+		e = Event{Time: e.Time, ServerID: e.ServerID, Rejected: true}
 	case e.Malformed:
-		e = Event{Time: e.Time, Malformed: true}
-	case e.UserID != "":
+		e = Event{Time: e.Time, ServerID: e.ServerID, Malformed: true}
+	default:
 		// Count before enqueue so storage pressure cannot suppress live QPS.
-		s.live.add(e.Time.Unix(), now.Unix())
+		s.live.add(e.Time.Unix(), now.Unix(), e.ServerID)
 	}
 	s.enqueue(record{Event: e})
 }
@@ -410,12 +410,17 @@ func canonical(domain string) string {
 	return strings.TrimSuffix(strings.ToLower(domain), ".")
 }
 
-type filter struct {
-	user, domain string
-	exact        bool
+// Scope selects a subset of external queries. Empty fields match all values.
+type Scope struct {
+	ServerID, UserID, Domain string
 }
 
-func newFilter(user, domain string) filter {
-	domain, exact := strings.CutPrefix(domain, "=")
-	return filter{user, canonical(domain), exact}
+type filter struct {
+	server, user, domain string
+	exact                bool
+}
+
+func (s Scope) filter() filter {
+	domain, exact := strings.CutPrefix(s.Domain, "=")
+	return filter{s.ServerID, s.UserID, canonical(domain), exact}
 }

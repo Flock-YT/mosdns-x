@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,8 +64,17 @@ type snapshot struct {
 	byDigest map[[sha256.Size]byte]binding
 }
 
+// Server is the read-only description of one configured DNS service.
+type Server struct {
+	ID     string `json:"serverId"`
+	Name   string `json:"name"`
+	HasDoH bool   `json:"hasDoH"`
+}
+
 // Listener contains only the binding information shown to an administrator.
 type Listener struct {
+	ServerID     string `json:"serverId,omitempty"`
+	Protocol     string `json:"protocol,omitempty"`
 	Service      string `json:"service"`
 	Network      string `json:"network"`
 	Addr         string `json:"addr"`
@@ -77,6 +87,7 @@ type Console struct {
 	stats            *dnsstats.Store
 	publicURL        string
 	listeners        []Listener
+	servers          []Server
 	tokenCipher      cipher.AEAD
 	router           *http.ServeMux
 	current          atomic.Pointer[snapshot]
@@ -273,6 +284,17 @@ func (c *Console) commit(cfg config, action, detail string) error {
 }
 
 func Open(dir, publicURL string, credentials Credentials, listeners ...Listener) (*Console, error) {
+	return OpenWithServers(dir, publicURL, credentials, nil, listeners...)
+}
+
+const statisticsDir = "statistics-v2"
+
+// OpenWithServers shares the management database with previous versions,
+// but never interprets their unscoped query records as server-specific data.
+func OpenWithServers(dir, publicURL string, credentials Credentials, servers []Server, listeners ...Listener) (*Console, error) {
+	if len(servers) > 0 && !slices.ContainsFunc(servers, func(s Server) bool { return s.HasDoH }) {
+		publicURL = ""
+	}
 	admin, err := credentials.administrator()
 	if err != nil {
 		return nil, err
@@ -304,14 +326,14 @@ func Open(dir, publicURL string, credentials Credentials, listeners ...Listener)
 		db.Close()
 		return nil, err
 	}
-	stats, err := dnsstats.Open(filepath.Join(dir, "statistics"), cfg.Settings)
+	stats, err := dnsstats.Open(filepath.Join(dir, statisticsDir), cfg.Settings)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
 	c := &Console{
 		admin: admin, db: db, stats: stats, tokenCipher: tokenCipher,
-		publicURL: strings.TrimSuffix(publicURL, "/"), listeners: listeners,
+		publicURL: strings.TrimSuffix(publicURL, "/"), listeners: listeners, servers: slices.Clone(servers),
 	}
 	c.current.Store(s)
 	c.routes()

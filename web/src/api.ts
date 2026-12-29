@@ -1,7 +1,8 @@
 import { ref, shallowRef } from 'vue'
 
-export type Listener = { service: 'panel' | 'dns'; network: string; addr: string; reverseProxy?: boolean }
-export type Session = { csrf: string; publicURL: string; listeners: Listener[] }
+export type Server = { serverId: string; name: string; hasDoH: boolean }
+export type Listener = { serverId?: string; protocol?: string; service: 'panel' | 'dns'; network: string; addr: string; reverseProxy?: boolean }
+export type Session = { csrf: string; publicURL: string; listeners: Listener[]; servers: Server[] }
 export type User = { id: string; name: string; enabled: boolean; createdAt: number; lastSeen: number }
 export type Credential = { user: User; url: string }
 export type Settings = { logDays: number; statsDays: number; logEnabled: boolean }
@@ -25,11 +26,11 @@ export type LogItem = {
     clientIp?: string; incomingEcs?: string; upstreamEcs?: string; forwarded?: boolean; upstreams?: string[]
     cacheHit: boolean; answers?: LogAnswer[]
   }
-  time: number; userId: string; domain: string; type: string; rcode: string; protocol: string; latencyMs: number
+  time: number; serverId: string; userId: string; domain: string; type: string; rcode: string; protocol: string; latencyMs: number
 }
 export type LogPage = { items: LogItem[]; nextCursor: string; storage: StorageHealth }
 export type ClientIPPage = {
-  items: { userId?: string; ip?: string; addresses: number; requests: number }[]
+  items: { serverId?: string; userId?: string; ip?: string; addresses: number; requests: number }[]
   total: number; from: number; to: number; storage: StorageHealth
 }
 

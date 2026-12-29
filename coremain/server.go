@@ -44,7 +44,7 @@ import (
 
 const defaultQueryTimeout = time.Second * 5
 
-func (m *Mosdns) startServers(cfg *ServerConfig) error {
+func (m *Mosdns) startServers(cfg *ServerConfig, serverID string) error {
 	if len(cfg.Listeners) == 0 {
 		return errors.New("no server listener is configured")
 	}
@@ -73,14 +73,18 @@ func (m *Mosdns) startServers(cfg *ServerConfig) error {
 	}
 
 	for _, lc := range cfg.Listeners {
-		if err := m.startServerListener(lc, lifecycleHandler{m, dnsHandler}); err != nil {
+		handler := lifecycleHandler{
+			m: m, handler: dnsHandler, serverID: serverID,
+			doh: lc.isDoH(), protocol: lc.protocolName(),
+		}
+		if err := m.startServerListener(lc, handler); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (m *Mosdns) startServerListener(cfg *ServerListenerConfig, dnsHandler D.Handler) error {
+func (m *Mosdns) startServerListener(cfg *ServerListenerConfig, dnsHandler lifecycleHandler) error {
 	if len(cfg.Addr) == 0 {
 		return errors.New("no address to bind")
 	}
@@ -99,9 +103,9 @@ func (m *Mosdns) startServerListener(cfg *ServerListenerConfig, dnsHandler D.Han
 		ReverseProxy: cfg.ReverseProxy,
 		Logger:       m.logger,
 	}
-	if m.console != nil {
+	if m.console != nil && dnsHandler.doh {
 		httpOpts.Path = m.consolePath
-		httpOpts.Access = consoleAccess{m.console}
+		httpOpts.Access = consoleAccess{m.console, dnsHandler.serverID}
 	}
 	httpHandler, err := H.NewHandler(httpOpts)
 	if err != nil {
@@ -236,8 +240,10 @@ func (m *Mosdns) startServerListener(cfg *ServerListenerConfig, dnsHandler D.Han
 }
 
 type lifecycleHandler struct {
-	m       *Mosdns
-	handler *D.EntryHandler
+	serverID, protocol string
+	doh                bool
+	m                  *Mosdns
+	handler            *D.EntryHandler
 }
 
 func (h lifecycleHandler) ServeDNS(ctx context.Context, msg *dns.Msg, meta *query_context.RequestMeta) (*dns.Msg, error) {
@@ -248,24 +254,33 @@ func (h lifecycleHandler) ServeDNS(ctx context.Context, msg *dns.Msg, meta *quer
 	if h.m.console == nil {
 		return h.handler.ServeDNS(ctx, msg, meta)
 	}
-	if meta == nil || meta.GetUserID() == "" || len(msg.Question) != 1 {
+	if h.doh && (meta == nil || meta.GetUserID() == "" || len(msg.Question) != 1) {
 		return nil, errors.New("missing authorized DNS question")
+	}
+	// Preserve the ordinary handler's FORMERR for empty questions. Count
+	// multi-question packets once using their first question.
+	if meta == nil || len(msg.Question) == 0 {
+		return h.handler.ServeDNS(ctx, msg, meta)
 	}
 	// Snapshot the incoming question before a plugin can rewrite it.
 	q := msg.Question[0]
 	e := dnsstats.Event{
-		Time: time.Now(), UserID: meta.GetUserID(), Protocol: "DoH",
+		Time: time.Now(), ServerID: h.serverID, Protocol: h.protocol,
 		Domain: strings.TrimSuffix(dns.CanonicalName(q.Name), "."),
 		Type:   dnsutils.QtypeToString(q.Qtype),
 	}
 	if e.Domain == "" {
 		e.Domain = "."
 	}
-	switch meta.GetProtocol() {
-	case query_context.ProtocolH2:
-		e.Protocol = "DoH2"
-	case query_context.ProtocolH3:
-		e.Protocol = "DoH3"
+	if h.doh {
+		e.UserID = meta.GetUserID()
+		e.Protocol = "DoH"
+		switch meta.GetProtocol() {
+		case query_context.ProtocolH2:
+			e.Protocol = "DoH2"
+		case query_context.ProtocolH3:
+			e.Protocol = "DoH3"
+		}
 	}
 	stats := h.m.console.Stats()
 	var trace *query_context.ResponseTrace

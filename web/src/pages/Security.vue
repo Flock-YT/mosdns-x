@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { defineAsyncComponent, computed, ref, watch, onBeforeUnmount } from 'vue'
-import { ShieldCheck, ShieldX, TriangleAlert, ClipboardList, Activity, Globe2 } from '@lucide/vue'
-import { api, errorText, type Audit } from '../api'
-import { interval, summary, refreshVersion } from '../state'
+import { ShieldCheck, ShieldX, TriangleAlert, ClipboardList, Activity, Globe2, Network } from '@lucide/vue'
+import { api, session, errorText, type Audit } from '../api'
+import { interval, summary, refreshVersion, hasDoH, servers } from '../state'
 import { bucketBounds, num, stamp, span } from '../format'
 import Empty from '../components/Empty.vue'
+import ServerSelect from '../components/ServerSelect.vue'
 import ClientIPs from '../components/ClientIPs.vue'
 
 const Trend = defineAsyncComponent(() => import('../components/Trend.vue'))
 const data = computed(()=>summary.value!)
+const ipServer = ref(servers.value.length === 1 ? servers.value[0].serverId : '')
+const hasPlainDNS = computed(() => session.value?.listeners.some(l =>
+  l.service === 'dns' && ['UDP','TCP','DoT','DoQ'].includes(l.protocol || '')))
 const audit = ref<Audit[]>([])
 const error = ref('')
 const loading = ref(true)
@@ -35,21 +39,28 @@ onBeforeUnmount(()=>abort.abort())
 </script>
 <template>
   <div class="stack">
-    <div class="grid two">
+    <div v-if="hasDoH" class="grid two">
       <section class="panel row"><span class="tile sand"><ShieldX /></span><div><small>授权拒绝 · 全局</small><h2>{{ num(data.rejected) }} 次</h2></div></section>
       <section class="panel row"><span class="tile red"><TriangleAlert /></span><div><small>请求格式错误 · 全局</small><h2>{{ num(data.malformed) }} 次</h2></div></section>
     </div>
-    <section class="panel">
+    <section v-if="hasDoH" class="panel">
       <h2 class="panel-title">授权拒绝趋势</h2>
       <Trend v-if="data.rejected" :data="data.trend" kind="rejected"/>
       <Empty v-else title="此时段没有授权拒绝" :icon="ShieldCheck"/>
     </section>
-    <section class="panel">
+    <section v-if="hasDoH" class="panel">
       <div class="split panel-title">
         <div class="row"><Globe2/><h2>用户公网 IP</h2></div>
         <small>已授权的 DoH 请求 · 不含内网地址</small>
       </div>
       <ClientIPs/>
+    </section>
+    <section v-if="hasPlainDNS" class="panel">
+      <div class="split panel-title">
+        <div class="row"><Network/><h2>非 DoH 来源 IP</h2></div>
+        <ServerSelect v-model="ipServer" label="非 DoH 服务筛选" />
+      </div>
+      <ClientIPs :server-id="ipServer"/>
     </section>
     <section class="panel">
       <div class="split panel-title">

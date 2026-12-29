@@ -33,6 +33,7 @@ type LogDetails struct {
 }
 
 type LogItem struct {
+	ServerID  string      `json:"serverId"`
 	Details   *LogDetails `json:"details,omitempty"`
 	Time      int64       `json:"time"`
 	UserID    string      `json:"userId"`
@@ -94,15 +95,15 @@ func writeLogs(b *bolt.Bucket, number uint32, events []record) error {
 // alter the interpretation of a trusted field. The other fields are internal
 // identifiers or names produced by the resolver.
 func dimensions(e Event) string {
-	return e.UserID + "\x00" + e.Type + "\x00" + e.RCode + "\x00" + e.Protocol + "\x00" + e.Domain
+	return e.ServerID + "\x00" + e.UserID + "\x00" + e.Type + "\x00" + e.RCode + "\x00" + e.Protocol + "\x00" + e.Domain
 }
 
-type fields struct{ user, qtype, rcode, protocol, domain []byte }
+type fields struct{ server, user, qtype, rcode, protocol, domain []byte }
 
 // All slices borrow storage from the current transaction.
 func readDimensions(row []byte) (fields, error) {
 	var e fields
-	for _, dst := range []*[]byte{&e.user, &e.qtype, &e.rcode, &e.protocol} {
+	for _, dst := range []*[]byte{&e.server, &e.user, &e.qtype, &e.rcode, &e.protocol} {
 		var ok bool
 		*dst, row, ok = bytes.Cut(row, []byte{0})
 		if !ok {
@@ -114,7 +115,9 @@ func readDimensions(row []byte) (fields, error) {
 }
 
 func (e fields) matches(f filter) bool {
-	return (f.user == "" || f.user == string(e.user)) && (f.domain == "" || f.domain == string(e.domain) || !f.exact && bytes.Contains(e.domain, []byte(f.domain)))
+	return (f.server == "" || f.server == string(e.server)) &&
+		(f.user == "" || f.user == string(e.user)) &&
+		(f.domain == "" || f.domain == string(e.domain) || !f.exact && bytes.Contains(e.domain, []byte(f.domain)))
 }
 
 type logEntry struct {
@@ -150,6 +153,11 @@ func (s *Store) Logs(from, to time.Time, userID, domain, qtype, rcode, cursor st
 }
 
 func (s *Store) LogsContext(ctx context.Context, from, to time.Time, userID, domain, qtype, rcode, cursor string, limit int) (LogPage, error) {
+	return s.LogsFor(ctx, from, to, Scope{UserID: userID, Domain: domain}, qtype, rcode, cursor, limit)
+}
+
+// LogsFor applies all filters before selecting a page of log entries.
+func (s *Store) LogsFor(ctx context.Context, from, to time.Time, scope Scope, qtype, rcode, cursor string, limit int) (LogPage, error) {
 	page := LogPage{Items: []LogItem{}}
 	if limit <= 0 {
 		limit = 50
@@ -185,7 +193,7 @@ func (s *Store) LogsContext(ctx context.Context, from, to time.Time, userID, dom
 		return page, nil
 	}
 	qtype, rcode = strings.ToUpper(qtype), strings.ToUpper(rcode)
-	f := newFilter(userID, domain)
+	f := scope.filter()
 	lo, hi := stamp(from), stamp(to)
 	if after != nil && bytes.Compare(after, hi) < 0 {
 		hi = after
@@ -231,8 +239,8 @@ func (s *Store) LogsContext(ctx context.Context, from, to time.Time, userID, dom
 					continue
 				}
 				item := LogItem{
-					Time:   int64(binary.BigEndian.Uint64(k)) / int64(time.Second),
-					UserID: string(e.user), Domain: string(e.domain), Type: string(e.qtype),
+					Time:     int64(binary.BigEndian.Uint64(k)) / int64(time.Second),
+					ServerID: string(e.server), UserID: string(e.user), Domain: string(e.domain), Type: string(e.qtype),
 					RCode: string(e.rcode), Protocol: string(e.protocol),
 					LatencyMs: float64(latency) / float64(time.Millisecond),
 				}

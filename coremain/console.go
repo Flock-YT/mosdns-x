@@ -35,13 +35,13 @@ func loopbackPort(addr string) uint16 {
 }
 
 func (l *ServerListenerConfig) consoleNetwork() string {
-	switch l.Protocol {
-	case "doh", "https", "http":
+	switch l.protocolName() {
+	case "DoH", "HTTP", "TCP", "DoT":
 		if l.UnixDomainSocket {
 			return "unix"
 		}
 		return "tcp"
-	case "doh3", "h3":
+	case "DoH3", "UDP", "DoQ":
 		if l.UnixDomainSocket {
 			return "unixgram"
 		}
@@ -94,13 +94,13 @@ func (l *ServerListenerConfig) validateConsoleListener(prefix, base string, pane
 			return fmt.Errorf("%s: console requires reverse_proxy for http", prefix)
 		}
 		if l.consoleNetwork() == "" {
-			return fmt.Errorf("%s: console requires DoH or DoH3, got %q", prefix, l.Protocol)
+			return fmt.Errorf("%s: unknown listener protocol %q", prefix, l.Protocol)
 		}
-		if l.Cert == "" || l.Key == "" {
+		if l.protocolName() != "TCP" && l.protocolName() != "UDP" && (l.Cert == "" || l.Key == "") {
 			return fmt.Errorf("%s: console requires cert and key", prefix)
 		}
 	}
-	if l.URLPath != "" && strings.TrimSuffix(l.URLPath, "/") != base {
+	if l.isDoH() && l.URLPath != "" && strings.TrimSuffix(l.URLPath, "/") != base {
 		return fmt.Errorf("%s: url_path must match console.public_url", prefix)
 	}
 	if l.UnixDomainSocket {
@@ -130,8 +130,7 @@ func (l *ServerListenerConfig) validateConsoleListener(prefix, base string, pane
 	return nil
 }
 
-// Check the merged configuration before any listener is started. There is no
-// per-listener opt-out, even for a local listener or an included file.
+// Check the merged configuration before starting any listener.
 func validateConsole(cfg *Config) (string, error) {
 	c := cfg.Console
 	if c == nil {
@@ -158,6 +157,33 @@ func validateConsole(cfg *Config) (string, error) {
 	if cfg.API.HTTP != "" && loopbackPort(cfg.API.HTTP) == 0 {
 		return "", errors.New("console requires api.http to be disabled or bound to a loopback IP")
 	}
+	hasDoH := false
+	for _, s := range cfg.Servers {
+		for _, l := range s.Listeners {
+			if l != nil && l.isDoH() {
+				hasDoH = true
+			}
+		}
+	}
+	base := ""
+	if hasDoH || c.PublicURL != "" {
+		base, err = c.validatePublicURL(panelPort)
+		if err != nil {
+			return "", err
+		}
+	}
+	for i, s := range cfg.Servers {
+		for j, l := range s.Listeners {
+			prefix := fmt.Sprintf("servers[%d].listeners[%d]", i, j)
+			if err := l.validateConsoleListener(prefix, base, panelPort, sockets); err != nil {
+				return "", err
+			}
+		}
+	}
+	return base, nil
+}
+
+func (c *ConsoleConfig) validatePublicURL(panelPort uint16) (string, error) {
 	u, err := url.Parse(c.PublicURL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(c.PublicURL, "#") || u.RawPath != "" || u.EscapedPath() != u.Path || strings.HasSuffix(u.Host, ":") {
 		return "", errors.New("console.public_url must be an HTTPS base URL without credentials, query or fragment")
@@ -182,38 +208,38 @@ func validateConsole(cfg *Config) (string, error) {
 	}
 	u.Path = base
 	c.PublicURL = u.String()
-	for i, s := range cfg.Servers {
-		for j, l := range s.Listeners {
-			prefix := fmt.Sprintf("servers[%d].listeners[%d]", i, j)
-			if err := l.validateConsoleListener(prefix, base, panelPort, sockets); err != nil {
-				return "", err
-			}
-		}
-	}
 	return base, nil
 }
 
-type consoleAccess struct{ *console.Console }
-
-func (c consoleAccess) Rejected() { c.Stats().Record(dnsstats.Event{Time: time.Now(), Rejected: true}) }
-func (c consoleAccess) Malformed() {
-	c.Stats().Record(dnsstats.Event{Time: time.Now(), Malformed: true})
+type consoleAccess struct {
+	*console.Console
+	serverID string
 }
 
-func (m *Mosdns) openConsole(cfg *ConsoleConfig, servers []ServerConfig) error {
+func (c consoleAccess) Rejected() {
+	c.Stats().Record(dnsstats.Event{ServerID: c.serverID, Time: time.Now(), Rejected: true})
+}
+func (c consoleAccess) Malformed() {
+	c.Stats().Record(dnsstats.Event{ServerID: c.serverID, Time: time.Now(), Malformed: true})
+}
+
+func (m *Mosdns) openConsole(cfg *ConsoleConfig, servers []ServerConfig, catalog []console.Server) error {
 	network := "tcp"
 	if cfg.UnixDomainSocket {
 		network = "unix"
 	}
 	listeners := []console.Listener{{Service: "panel", Network: network, Addr: cfg.Listen, ReverseProxy: cfg.ReverseProxy != nil}}
-	for _, s := range servers {
+	for i, s := range servers {
 		for _, l := range s.Listeners {
-			listeners = append(listeners, console.Listener{Service: "dns", Network: l.consoleNetwork(), Addr: l.Addr, ReverseProxy: l.ReverseProxy != nil})
+			listeners = append(listeners, console.Listener{
+				Service: "dns", ServerID: catalog[i].ID, Protocol: l.protocolName(),
+				Network: l.consoleNetwork(), Addr: l.Addr, ReverseProxy: l.ReverseProxy != nil,
+			})
 		}
 	}
-	c, err := console.Open(cfg.DataDir, cfg.PublicURL, console.Credentials{
+	c, err := console.OpenWithServers(cfg.DataDir, cfg.PublicURL, console.Credentials{
 		Username: cfg.Username, Password: cfg.Password, PasswordHash: cfg.PasswordHash,
-	}, listeners...)
+	}, catalog, listeners...)
 	if err != nil {
 		return err
 	}

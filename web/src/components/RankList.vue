@@ -9,6 +9,7 @@ import Empty from './Empty.vue'
 
 const props = defineProps<{ kind:'users'|'domains'; rows: Row[]; total:number; limit:number }>()
 const isUser = computed(() => props.kind === 'users')
+const denominator = computed(() => isUser.value ? props.rows.reduce((sum, row) => sum + row.count, 0) : props.total)
 const selected = computed(()=>isUser.value?selectedUser.value:selectedDomain.value)
 const title = computed(() => isUser.value ? '用户排行' : '域名排行')
 function choose(name:string) {
@@ -30,7 +31,7 @@ function choose(name:string) {
             <span class="grow wrap">{{ isUser ? userName(entry.name) : entry.name }}</span>
             <b>{{ num(entry.count) }}</b>
           </span>
-          <span class="track" :class="{mint:!isUser}"><i :style="{ width: (total?100*entry.count/total:0)+'%' }"></i></span>
+          <span class="track" :class="{mint:!isUser}"><i :style="{ width: (denominator?100*entry.count/denominator:0)+'%' }"></i></span>
         </span>
         <Check v-if="selected===entry.name" :size="16"/><ChevronRight v-else :size="16" />
       </button>

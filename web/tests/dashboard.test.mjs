@@ -62,7 +62,7 @@ test('preview log responses include storage on first, next and empty pages', asy
   const end = Math.floor(Date.now()/1000) + 60
   const params = '?from=' + (end - 86400) + '&to=' + end
   const first = await preview('logs' + params)
-  assert.deepEqual(new Set(first.items.map(row => row.protocol)), new Set(['DoH2', 'DoH3']))
+  assert.deepEqual(new Set(first.items.map(row => row.protocol)), new Set(['DoH2', 'DoH3', 'UDP', 'TCP']))
   assert.ok(first.storage.freeBytes > 0)
   assert.ok(first.nextCursor)
   const next = await preview('logs' + params + '&cursor=' + first.nextCursor)
@@ -72,7 +72,7 @@ test('preview log responses include storage on first, next and empty pages', asy
   assert.deepEqual(empty.storage, first.storage)
 })
 
-test('reapplying a rolling preset refreshes the current minute without loading summary on logs', async t => {
+async function loadDashboard() {
   // Resolve extensionless TS imports the same way as the browser build.
   const hooks = registerHooks({
     resolve(id, context, next) {
@@ -86,8 +86,16 @@ test('reapplying a rolling preset refreshes the current minute without loading s
   }
   globalThis.document = { title: '' }
   globalThis.window = { addEventListener() {}, scrollTo() {}, setTimeout }
-  const state = await import('../src/state.ts')
-  hooks.deregister()
+  try {
+    return await import('../src/state.ts')
+  } finally {
+    hooks.deregister()
+  }
+}
+
+test('reapplying a rolling preset refreshes the current minute without loading summary on logs', async t => {
+  const state = await loadDashboard()
+  state.go('analysis')
   const calls = []
   t.mock.method(globalThis, 'fetch', async path => {
     calls.push(path)
@@ -131,4 +139,111 @@ test('preview keeps tokens out of the list and supports viewing and changing lin
   assert.equal(changed.user.enabled, false)
   assert.equal((await preview(path+'/reveal','POST')).url, changed.url)
   await preview(path,'DELETE')
+})
+
+test('server selection scopes cross-page queries and clears an unsupported user', async () => {
+  const { servers, scopeHasDoH, hasDoH, selectedServer, selectedUser, selectedDomain,
+          userName, go, page, rankingKind, queryString } = await loadDashboard()
+  const old = session.value
+  try {
+    session.value = await preview('login')
+    assert.deepEqual(servers.value.map(s=>s.name), ['主服务','内网服务'])
+    assert.equal(selectedServer.value, '')
+    selectedServer.value = 'main'
+    selectedUser.value = 'demo-0'
+    selectedDomain.value = 'example.org'
+    go('logs')
+    assert.equal(queryString().get('serverId'), 'main')
+    assert.equal(queryString().get('userId'), 'demo-0')
+    assert.equal(queryString().get('domain'), '=example.org')
+    assert.equal(queryString(false).has('serverId'), false)
+    selectedServer.value = 'lan'
+    assert.equal(scopeHasDoH.value, false)
+    assert.equal(hasDoH.value, true)
+    assert.equal(selectedUser.value, '')
+    assert.equal(userName(''), '-')
+    assert.match(userName('missing'), /已删除/)
+    go('ranking')
+    assert.equal(rankingKind.value, 'domains')
+    selectedServer.value = ''
+    session.value = { ...session.value, publicURL:'', servers:servers.value.filter(s=>!s.hasDoH) }
+    assert.equal(hasDoH.value, false)
+    assert.equal(queryString().get('serverId'), 'lan')
+    go('users')
+    assert.equal(page.value, 'overview')
+    assert.equal(listenerLabel({service:'dns',network:'udp',protocol:'UDP'}), 'DNS 查询（UDP）')
+    assert.equal(listenerLabel({service:'dns',network:'tcp',protocol:'DoT'}), 'DNS 查询（DoT）')
+  } finally {
+    session.value = old
+    selectedServer.value = selectedUser.value = selectedDomain.value = ''
+    go('overview')
+  }
+})
+
+test('preview scopes the same requests by server, user and source IP', async () => {
+  const range = '?from=' + (Math.floor(Date.now()/1000)-3600) + '&to=' + (Math.floor(Date.now()/1000)+60)
+  const summary = suffix => preview('summary'+range+suffix)
+  const total = await summary('')
+  const main = await summary('&serverId=main')
+  const lan = await summary('&serverId=lan')
+  assert.equal(total.total, main.total + lan.total)
+  assert.ok(lan.total > 0)
+  assert.equal(lan.active, 0)
+  assert.deepEqual(lan.users, [])
+  assert.equal(main.active,total.active)
+  assert.equal((await summary('&serverId=lan&userId=demo-0')).total,0)
+  assert.ok((await summary('&serverId=main&userId=demo-0')).total>0)
+  const logs = await preview('logs'+range+'&serverId=lan')
+  assert.ok(logs.items.every(r=>r.serverId==='lan' && !r.userId && r.protocol==='TCP'))
+  for(const id of ['main','lan']) {
+    const path = 'security/non-doh-ips'+range+'&serverId='+id
+    const first = await preview(path)
+    const rows = [...first.items]
+    for (let page=2; page<=Math.ceil(first.total/10); page++) rows.push(...(await preview(path+'&page='+page)).items)
+    assert.equal(rows.length, first.total)
+    assert.equal(new Set(rows.map(row=>row.ip)).size,rows.length)
+    assert.ok(rows.every(row=>row.serverId===id && row.ip.startsWith('192.168.1.')))
+    const expected = (id==='main'?main:lan).protocols.filter(r=>['TCP','UDP'].includes(r.name))
+    assert.equal(rows.reduce((n,row)=>n+row.requests,0),expected.reduce((n,row)=>n+row.count,0))
+  }
+  const publicIPs = 'security/client-ips'+range
+  assert.deepEqual(await preview(publicIPs+'&serverId=lan'),await preview(publicIPs))
+  await assert.rejects(summary('&serverId=unknown'),/服务不存在/)
+})
+
+test('late summary cannot replace a newer server selection and pure DNS does not wait for users', async t => {
+  const state = await loadDashboard()
+  state.go('overview')
+  const old = session.value
+  const calls = []
+  let resolveOld
+  t.mock.method(globalThis,'fetch',async path=>{
+    calls.push(path)
+    if (path.includes('/summary?')) {
+      const id = new URL(path,'http://localhost').searchParams.get('serverId')
+      if (id==='main') return new Promise(resolve=>{resolveOld=resolve})
+      return Response.json({ total:4 })
+    }
+    return Response.json({})
+  })
+  try {
+    session.value = await preview('login')
+    state.selectedServer.value = 'main'
+    const late = state.refresh()
+    state.selectedServer.value = 'lan'
+    await state.refresh()
+    assert.equal(state.summary.value.total,4)
+    resolveOld(Response.json({total:99}))
+    await late
+    assert.equal(state.summary.value.total,4)
+    calls.length=0
+    session.value = { ...session.value, publicURL:'', servers:session.value.servers.filter(s=>!s.hasDoH) }
+    await state.refresh()
+    assert.ok(state.ready.value)
+    assert.ok(calls.every(url=>!url.endsWith('/users')))
+    assert.ok(calls.some(url=>url.includes('serverId=lan')))
+  } finally {
+    session.value=old
+    state.selectedServer.value=''
+  }
 })

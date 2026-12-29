@@ -7,7 +7,7 @@ import {
 } from '@lucide/vue'
 import { api, session, booting, bootError, initSession, errorText } from './api'
 import {
-  pages, page, busy, error, refreshed, summary, useConsole, refresh, ready,
+  pages, page, hasDoH, scopeHasDoH, busy, error, refreshed, summary, useConsole, refresh, ready,
   notify, message, showAddUser, go, type Page,
 } from './state'
 import { time } from './format'
@@ -27,10 +27,10 @@ const sections = {
   security: { icon: ShieldHalf, view: defineAsyncComponent(() => import('./pages/Security.vue')) },
   settings: { icon: Settings2, view: defineAsyncComponent(() => import('./pages/Settings.vue')) },
 }
-const nav: { label: string; keys: Page[] }[] = [
+const nav = computed<{ label: string; keys: Page[] }[]>(() => [
   { label: '数据洞察', keys: ['overview', 'analysis', 'ranking', 'logs'] },
-  { label: '管理', keys: ['users', 'security', 'settings'] },
-]
+  { label: '管理', keys: hasDoH.value ? ['users', 'security', 'settings'] : ['security', 'settings'] },
+])
 const drawer = ref(false)
 const menuButton = ref<HTMLButtonElement>()
 const closeButton = ref<HTMLButtonElement>()
@@ -94,7 +94,7 @@ onMounted(initSession)
           </span>
           <button class="icon-btn" aria-label="刷新数据" title="刷新数据" :disabled="busy" @click="refresh()"><RefreshCw :class="{spin:busy}" /></button>
           <ThemeButton />
-          <button v-if="page === 'overview' || page === 'users'" class="btn primary" @click="showAddUser = true">
+          <button v-if="(page === 'overview' && scopeHasDoH) || page === 'users'" class="btn primary" @click="showAddUser = true">
             <Plus />添加用户
           </button>
         </div>
@@ -112,7 +112,7 @@ onMounted(initSession)
         </div>
       </div>
     </main>
-    <UserLinkDialog v-if="showAddUser" @close="showAddUser=false" />
+    <UserLinkDialog v-if="hasDoH && showAddUser" @close="showAddUser=false" />
     <Transition><div v-if="message" class="toast row" role="status"><CheckCircle2 />{{ message }}</div></Transition>
   </div>
 </template>

@@ -8,8 +8,24 @@ export const pages = {
 }
 export type Page = keyof typeof pages
 const hash = ref(location.hash)
+export const servers = computed(() => session.value?.servers || [])
+export const hasDoH = computed(() => servers.value.some(s => s.hasDoH))
+const serverChoice = ref('')
+export const selectedServer = computed({
+  get: () => servers.value.length === 1 ? servers.value[0].serverId : serverChoice.value,
+  set: (id: string) => {
+    serverChoice.value = id
+    if (!scopeHasDoH.value) selectedUser.value = ''
+  },
+})
+export const scopeHasDoH = computed<boolean>(() => selectedServer.value
+  ? !!servers.value.find(s => s.serverId === selectedServer.value)?.hasDoH
+  : hasDoH.value)
+export function serverName(id: string) {
+  return servers.value.find(s => s.serverId === id)?.name || '已移除 · ' + id.slice(0, 6)
+}
 export const rankingKind = computed(() => {
-  if (hash.value === '#ranking/domains') return 'domains'
+  if (hash.value === '#ranking/domains' || (hash.value === '#ranking' && !scopeHasDoH.value)) return 'domains'
   if (hash.value === '#ranking/failures') return 'failures'
   return 'users'
 })
@@ -18,6 +34,7 @@ export const page = computed<Page>(() => {
   if (rankingKind.value !== 'users') return 'ranking'
   if (failureLogs.value) return 'logs'
   const key = hash.value.slice(1)
+  if (key === 'users' && !hasDoH.value) return 'overview'
   return Object.hasOwn(pages, key) ? key as Page : 'overview'
 })
 export function go(p: Page | 'logs/servfail') {
@@ -49,6 +66,7 @@ export function selectDomain(domain: string) {
   selectedDomain.value = selectedDomain.value === domain ? '' : domain
 }
 export function userName(id: string) {
+  if (!id) return '-'
   return userMap.value.get(id)?.name || '已删除 · ' + id.slice(0, 6)
 }
 export function setPeriod(seconds: number) {
@@ -77,7 +95,8 @@ export function queryString(includeFilters = true) {
   const { from, to } = interval.value
   const params = new URLSearchParams({ from: String(from), to: String(to) })
   if (includeFilters) {
-    if (selectedUser.value) params.set('userId', selectedUser.value)
+    if (selectedServer.value) params.set('serverId', selectedServer.value)
+    if (scopeHasDoH.value && selectedUser.value) params.set('userId', selectedUser.value)
     if (selectedDomain.value) params.set('domain', '=' + selectedDomain.value)
   }
   return params
@@ -144,11 +163,11 @@ export async function refresh(auto = false) {
     const data = await api<Settings>('settings', 'GET', undefined, signal)
     if (seq === token && settings.value === current) settings.value = data
   }
-  const results = await Promise.allSettled([loadSummary(), loadSettings(), loadUsers(signal)])
+  const results = await Promise.allSettled([loadSummary(), loadSettings(), hasDoH.value ? loadUsers(signal) : undefined])
   if (seq !== token || !session.value) return
   const failed = results.find(r => r.status === 'rejected')
   error.value = failed ? errorText(failed.reason) : ''
-  ready.value = usersLoaded.value && !!settings.value
+  ready.value = (!hasDoH.value || usersLoaded.value) && !!settings.value
   if (!failed) refreshed.value = Math.floor(Date.now() / 1000)
   busy.value = false
 }
@@ -157,11 +176,12 @@ export function useConsole() {
   function poll() {
     if (!document.hidden && (page.value === 'overview' || page.value === 'users')) refresh(true)
   }
-  watch([page, session, range, () => range.value ? null : interval.value, selectedUser, selectedDomain], () => {
+  watch([page, session, range, () => range.value ? null : interval.value, selectedServer, selectedUser, selectedDomain], () => {
     const loggedIn = !!session.value
     if (!loggedIn) {
       token++
       pending?.abort()
+      serverChoice.value = ''
       clearFilters()
       usersLoaded.value = false
       users.value = []

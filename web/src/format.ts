@@ -1,8 +1,9 @@
 import type { Listener, Point, StorageHealth } from './api'
 
-export function listenerLabel({ service, network, reverseProxy }: Listener) {
+export function listenerLabel({ service, network, reverseProxy, protocol }: Listener) {
   if (service === 'panel') return reverseProxy ? 'Web 面板（HTTP 回源）' : 'Web 面板'
   if (reverseProxy) return 'DNS 查询（HTTP 回源）'
+  if (protocol) return 'DNS 查询（' + protocol + '）'
   return network === 'udp' || network === 'unixgram' ? 'DNS 查询（DoH3）' : 'DNS 查询（DoH2）'
 }
 

@@ -9,7 +9,7 @@ console:
   # 使用明文时，将 password_hash 改为 password，填写 12 至 256 字节的密码。
   password_hash: ''
   listen: 127.0.0.1:9090  # 仅 Web 面板和管理 API，须与 DNS 端口分开
-  public_url: https://dns.example.com:8443/dns-query  # 客户端使用的 DNS 地址
+  public_url: https://dns.example.com:8443/dns-query  # 所有服务均无 DoH 时可省略
   data_dir: ./console-data
 
 plugins:
@@ -27,6 +27,7 @@ plugins:
 
 servers:
   - exec: resolve
+    name: 主服务  # 可选，省略时面板显示 exec。名称不参与服务标识。
     # 直连时两个监听使用 public_url 中的端口，分别开放 TCP 和 UDP。
     listeners:
       - protocol: doh
@@ -37,3 +38,12 @@ servers:
         addr: ":8443"
         cert: ./fullchain.pem
         key: ./privkey.pem
+
+  # 如需第二个服务，取消以下注释并核对端口。普通 DNS 不校验 DoH 用户凭证。
+  # - exec: resolve
+  #   name: 本机服务
+  #   listeners:
+  #     - protocol: udp
+  #       addr: "127.0.0.1:5533"
+  #     - protocol: tcp
+  #       addr: "127.0.0.1:5533"

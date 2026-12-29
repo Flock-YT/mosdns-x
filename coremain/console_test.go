@@ -68,7 +68,12 @@ func TestStrictConfig(t *testing.T) {
 	require.NoError(t, mergeInclude(cfg, 0, []string{main}))
 	l := cfg.Servers[0].Listeners[0]
 	l.Cert, l.Key = "a", "b"
-	for _, proto := range []string{"udp", "", "tcp", "dot", "tls", "doq", "quic", "http", "unknown"} {
+	for _, proto := range []string{"udp", "", "tcp", "dot", "tls", "doq", "quic"} {
+		l.Protocol = proto
+		_, err = validateConsole(cfg)
+		require.NoError(t, err)
+	}
+	for _, proto := range []string{"http", "unknown"} {
 		l.Protocol = proto
 		_, err = validateConsole(cfg)
 		require.ErrorContains(t, err, "servers[0].listeners[0]")
@@ -248,13 +253,17 @@ func TestConsoleDoH(t *testing.T) {
 	var session struct {
 		CSRF      string
 		Listeners []console.Listener
+		Servers   []console.Server
 	}
 	api("POST", "login", `{"username":"admin","password":"`+pass+`"}`, &session)
 	csrf = session.CSRF
+	require.Len(t, session.Servers, 1)
+	require.True(t, session.Servers[0].HasDoH)
+	require.NotEmpty(t, session.Servers[0].ID)
 	require.Equal(t, []console.Listener{
 		{Service: "panel", Network: "tcp", Addr: admin},
-		{Service: "dns", Network: "tcp", Addr: addr},
-		{Service: "dns", Network: "udp", Addr: addr},
+		{Service: "dns", Network: "tcp", Addr: addr, Protocol: "DoH", ServerID: session.Servers[0].ID},
+		{Service: "dns", Network: "udp", Addr: addr, Protocol: "DoH3", ServerID: session.Servers[0].ID},
 	}, session.Listeners)
 	type issued struct {
 		User struct{ ID string }

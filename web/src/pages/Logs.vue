@@ -2,7 +2,7 @@
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { ChevronLeft, ChevronRight, CircleAlert, Search, FilterX, LoaderCircle, Trash2 } from '@lucide/vue'
 import { api, errorText, type LogPage, type LogItem } from '../api'
-import { users, selectedUser, selectedDomain, clearFilters, userMap, userName, go, queryString, refreshVersion, interval, failureLogs, page } from '../state'
+import { users, servers, serverName, selectedServer, scopeHasDoH, selectedUser, selectedDomain, clearFilters, userMap, userName, go, queryString, refreshVersion, interval, failureLogs, page } from '../state'
 import { ms, stamp } from '../format'
 import LogDomain from '../components/LogDomain.vue'
 import Empty from '../components/Empty.vue'
@@ -19,7 +19,7 @@ const pages = ref([''])
 const error = ref('')
 const loading = ref(false)
 const confirmClear = ref(false)
-const filterKey = computed(()=>[interval.value.from, interval.value.to, selectedUser.value,selectedDomain.value,refreshVersion.value])
+const filterKey = computed(()=>[interval.value.from, interval.value.to, selectedServer.value, selectedUser.value,selectedDomain.value,refreshVersion.value])
 let pending:AbortController | undefined
 let filters={domain:'',type:'',rcode:code.value}
 async function load(page=1){
@@ -71,7 +71,7 @@ onBeforeUnmount(()=>pending?.abort())
   <StorageNotice :storage="storage" />
   <section class="panel">
     <form class="cluster panel-title" @submit.prevent="search">
-      <select v-model="selectedUser" aria-label="用户">
+      <select v-if="scopeHasDoH" v-model="selectedUser" aria-label="用户">
         <option value="">全部用户</option>
         <option v-if="selectedUser&&!userMap.has(selectedUser)" :value="selectedUser">{{ userName(selectedUser) }}</option>
         <option v-for="c of users" :key="c.id" :value="c.id">{{ c.name }}</option>
@@ -90,7 +90,7 @@ onBeforeUnmount(()=>pending?.abort())
     <template v-else>
       <div class="log headings"><span>时间 ↓</span><span>用户</span><span>域名</span><span>请求IP</span><span>类型</span><span>协议</span><span>响应码</span><span>耗时</span></div>
       <div class="log" v-for="(row,i) in details" :key="i">
-        <small>{{ stamp(row.time) }}</small><b class="wrap">{{ userName(row.userId) }}</b>
+        <small>{{ stamp(row.time) }}<span class="source" v-if="servers.length > 1 && !selectedServer">{{ serverName(row.serverId) }}</span></small><b class="wrap">{{ userName(row.userId) }}</b>
         <LogDomain class="log-domain" :row="row" @inspect="inspect(row)" />
         <span class="client"><span>请求IP </span>{{ row.details?.clientIp || '—' }}</span>
         <span>{{ row.type }}</span><span>{{ row.protocol }}</span>
@@ -109,6 +109,7 @@ onBeforeUnmount(()=>pending?.abort())
   <ClearDataDialog v-if="confirmClear" target="logs" @close="confirmClear=false" />
 </template>
 <style scoped>
+.source{display:block;color:var(--blue);font-size:12px;margin-top:3px;overflow-wrap:anywhere}
 form input {width:125px;flex:1 1 105px}
 form .domain {flex:2 1 160px}
 select {max-width:200px}
