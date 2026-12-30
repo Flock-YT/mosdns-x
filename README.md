@@ -20,9 +20,9 @@
 
 ![用户的查询次数、最近访问时间、启用状态与凭证管理](docs/images/users.png)
 
-![查询日志中的请求 IP、实际转发的上游、缓存命中、CNAME 链、ECS 和各记录的 TTL](docs/images/logs.png)
+![查询日志中的请求 IP、归属地和缓存命中情况](docs/images/logs.png)
 
-![安全监控中的用户公网 IP 和非 DoH 来源 IP 访问次数](docs/images/security.png)
+![安全监控中的用户公网 IP、非 DoH 来源 IP、归属地和访问次数](docs/images/security.png)
 
 </details>
 
@@ -42,6 +42,8 @@
 > **启用控制台后请检查各监听的访问范围。** DoH、DoH3 和可信 HTTP 回源仍逐次验证用户凭证。UDP、TCP、DoT、DoQ 可与它们共存，这些入口不验证用户链接。请通过绑定地址、网络隔离和防火墙限制来源，避免开放递归解析。
 
 自 v1.2.4 起，使用[多服务统计](docs/console.md#multi-server)时可在 `servers[]` 中添加 `name`。未填写时面板显示 `exec`，同名服务自动编号。纯非 DoH 部署可省略 `console.public_url`。**v1.2.3 不支持这些配置**，请保留示例中 `name` 和第二个服务的注释。
+
+从 v1.2.6 起，查看查询日志或安全监控时，面板会自动显示[公网 IP 归属地](docs/console.md#ip-locations)。本地缓存未命中时，服务端将公网客户端 IP 发给 IP2Location.io。私网地址不外查，DNS 解析不依赖此服务。
 
 ## 快速部署
 
@@ -83,18 +85,18 @@ cp docs/console.yaml private.yaml
 [Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 [GHCR](https://github.com/Flock-YT/mosdns-x/pkgs/container/mosdns-x) 提供相同的 Linux amd64、arm64 镜像。可直接下载正式版并检查版本。
 
 ```sh
-docker pull flockyt/mosdns-x:v1.2.5
-docker run --rm flockyt/mosdns-x:v1.2.5 version
+docker pull flockyt/mosdns-x:v1.2.6
+docker run --rm flockyt/mosdns-x:v1.2.6 version
 ```
 
-也可使用 `ghcr.io/flock-yt/mosdns-x:v1.2.5`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
+也可使用 `ghcr.io/flock-yt/mosdns-x:v1.2.6`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
 
 ### Linux Docker Compose
 
-在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.2.5 镜像。
+在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.2.6 镜像。
 
 ```sh
-export MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.5
+export MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.6
 docker compose pull mosdns
 docker compose run --rm --pull never mosdns hash-password
 # 将完整输出填入 runtime/config.yaml 的 console.password_hash

@@ -4,6 +4,13 @@
 
 ## 未发布
 
+## v1.2.6
+
+- 查询日志在请求 IP 下方显示归属地。安全监控的「用户公网 IP」和「非 DoH 来源 IP」也会在公网地址旁显示国旗、地区、城市和运营商。缺失的字段会自动跳过。
+- 查看列表时，服务端仅在本地缓存未命中时向 IP2Location.io 发送公网客户端 IPv4 或 IPv6 地址。私网地址不查询、不显示归属地。接口超时或超限时仍可查看原始记录，DNS 解析不受影响。
+- 三处列表共用[本地归属地缓存](https://github.com/Flock-YT/mosdns-x/blob/v1.2.6/docs/console.md#ip-locations)。IPv4 按 `/24`、IPv6 按 `/56` 复用同网段的结果，固定缓存四个月，重启后仍有效。
+- 从 v1.2.5 升级无需修改配置或迁移数据。升级前请备份配置和数据目录，如需回滚可恢复旧版程序及对应备份。
+
 ## v1.2.5
 
 - 管理面板支持[原生 HTTPS 和局域网 HTTP](https://github.com/Flock-YT/mosdns-x/blob/v1.2.5/docs/console.md#panel-direct)。通过 `console.cert`、`console.key` 加载证书，或在可信私网上显式启用 `console.allow_insecure_http`。默认仍只监听本机，现有反代、DNS 监听和用户凭证保持不变。

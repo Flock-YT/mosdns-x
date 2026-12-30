@@ -3,6 +3,8 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from '@lucide/vue'
 import { api, errorText, type ClientIPPage } from '../api'
 import { interval, queryString, refreshVersion, settings, userName, serverName } from '../state'
+import { useLocations } from '../locations'
+import LocationSource from './LocationSource.vue'
 import { num, span } from '../format'
 
 const props = defineProps<{ userId?: string; serverId?: string }>()
@@ -12,6 +14,7 @@ const nonDoH = computed(() => props.serverId !== undefined)
 const expanded = ref('')
 const page = ref(1)
 const data = shallowRef<ClientIPPage>()
+const locations = useLocations(() => data.value?.locationIPs)
 const error = ref('')
 const pages = computed(() => Math.max(1, Math.ceil((data.value?.total || 0) / 10)))
 const retry = ref(0)
@@ -49,18 +52,27 @@ watch([interval, refreshVersion, () => props.userId, () => props.serverId, page,
         <span>{{ data.from < data.to ? span(data.from, data.to) : '所选时段已超出明细保留期' }}</span>
         <span v-if="settings">{{ settings.logEnabled ? '' : '已停止记录新明细 · ' }}明细保留 {{ settings.logDays }} 天</span>
       </div>
+      <LocationSource v-if="Object.keys(locations).length" />
       <small v-if="!data.items.length">{{ nonDoH ? '此时段没有非 DoH 来源 IP 记录' : userId ? '此时段没有公网 IP 记录' : '暂无用户' }}</small>
       <template v-else-if="nonDoH">
         <div class="source small"><span>服务</span><span>来源 IP（含内网）</span><span>访问次数</span></div>
         <div class="source" v-for="row in data.items" :key="row.serverId + '/' + row.ip">
-          <b>{{ serverName(row.serverId!) }}</b><code class="wrap">{{ row.ip }}</code>
+          <b>{{ serverName(row.serverId!) }}</b>
+          <span class="client">
+            <code>{{ row.ip }}</code>
+            <small v-if="row.ip && locations[row.ip]">{{ locations[row.ip] }}</small>
+          </span>
           <b class="count">{{ num(row.requests) }} 次</b>
         </div>
       </template>
       <template v-else-if="userId">
         <div class="address small"><span>公网 IP 地址</span><span>请求数</span></div>
         <div class="address" v-for="row in data.items" :key="row.ip">
-          <code class="wrap">{{ row.ip }}</code><b>{{ num(row.requests) }} 次</b>
+          <span class="client">
+            <code>{{ row.ip }}</code>
+            <small v-if="row.ip && locations[row.ip]">{{ locations[row.ip] }}</small>
+          </span>
+          <b>{{ num(row.requests) }} 次</b>
         </div>
       </template>
       <template v-else>
@@ -91,6 +103,8 @@ watch([interval, refreshVersion, () => props.userId, () => props.serverId, page,
 </template>
 
 <style scoped>
+.client {display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 10px;min-width:0}
+.client > * {min-width:0}
 .period {margin-bottom:14px}
 .account,.address,.source {display:grid;align-items:center;gap:10px;width:100%;padding:12px 10px;font-size:13px;text-align:right;overflow-wrap:anywhere}
 .account {grid-template-columns:minmax(0,2fr) minmax(76px,1fr) minmax(90px,1fr) 76px}

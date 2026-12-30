@@ -101,6 +101,7 @@ func (c *Console) routes() {
 	add("GET", "audit", c.getAudit)
 	add("GET", "summary", c.usage)
 	add("GET", "logs", c.usage)
+	add("POST", locationPath, c.lookupLocations)
 	add("GET", "security/client-ips", c.usage)
 	add("GET", "security/non-doh-ips", c.usage)
 	c.router.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -196,10 +197,13 @@ func (c *Console) dispatch(r *request, handler endpoint) (any, error) {
 			}
 		}
 		r.body = body
-		// Read bounded request bodies before serializing admin operations.
-		// A queued mutation is re-authorized after logout.
-		c.write.Lock()
-		defer c.write.Unlock()
+		// Location batches use POST to keep IPs out of URLs. They still
+		// require Origin, session and CSRF checks, but never change admin
+		// state. Do not serialize admin operations behind remote I/O.
+		if r.Pattern != "POST "+apiPath+locationPath {
+			c.write.Lock()
+			defer c.write.Unlock()
+		}
 	}
 	if r.Pattern != "POST "+apiPath+"login" {
 		cookie, err := r.Cookie(cookieName)

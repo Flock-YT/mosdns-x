@@ -84,6 +84,7 @@ type Listener struct {
 }
 
 type Console struct {
+	locations        locationCache
 	admin            administrator
 	db               *bolt.DB
 	stats            *dnsstats.Store
@@ -337,6 +338,7 @@ func OpenWithServers(dir, publicURL string, credentials Credentials, servers []S
 		admin: admin, db: db, stats: stats, tokenCipher: tokenCipher,
 		publicURL: strings.TrimSuffix(publicURL, "/"), listeners: listeners, servers: slices.Clone(servers),
 	}
+	c.locations.init(db)
 	c.current.Store(s)
 	c.routes()
 	return c, nil

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { bucketBounds, listenerLabel, storageWarnings } from '../src/format.ts'
-import { nextTick } from 'vue'
+import { effectScope, nextTick, ref } from 'vue'
 import { session, genericLogin, booting, bootError } from '../src/api.ts'
 import { api as preview, genericLogin as previewLogin } from '../preview/mock.mjs'
 
@@ -78,7 +78,7 @@ test('preview log responses include storage on first, next and empty pages', asy
   assert.deepEqual(empty.storage, first.storage)
 })
 
-async function loadDashboard() {
+async function loadDashboard(module = '../src/state.ts') {
   // Resolve extensionless TS imports the same way as the browser build.
   const hooks = registerHooks({
     resolve(id, context, next) {
@@ -94,7 +94,7 @@ async function loadDashboard() {
   globalThis.document = { title: '', querySelector: () => icon }
   globalThis.window = { addEventListener() {}, scrollTo() {}, setTimeout }
   try {
-    return await import('../src/state.ts')
+    return await import(module)
   } finally {
     hooks.deregister()
   }
@@ -318,11 +318,20 @@ test('preview scopes the same requests by server, user and source IP', async () 
     for (let page=2; page<=Math.ceil(first.total/10); page++) rows.push(...(await preview(path+'&page='+page)).items)
     assert.equal(rows.length, first.total)
     assert.equal(new Set(rows.map(row=>row.ip)).size,rows.length)
-    assert.ok(rows.every(row=>row.serverId===id && row.ip.startsWith('192.168.1.')))
+    assert.ok(rows.every(row=>row.serverId===id && (row.ip.startsWith('192.168.1.') || row.ip==='198.51.100.7')))
+    assert.ok(rows.some(row=>row.ip.startsWith('192.168.1.')))
+    assert.deepEqual(first.locationIPs, ['198.51.100.7'])
+    const labels = await preview('ip-locations','POST',{ips:first.locationIPs})
+    assert.deepEqual(Object.keys(labels), ['198.51.100.7'])
+    assert.equal(labels['198.51.100.7'],'🇨🇳-Guangxi Zhuangzu-Baise-China Telecom')
     const expected = (id==='main'?main:lan).protocols.filter(r=>['TCP','UDP'].includes(r.name))
     assert.equal(rows.reduce((n,row)=>n+row.requests,0),expected.reduce((n,row)=>n+row.count,0))
   }
   const publicIPs = 'security/client-ips'+range
+  assert.deepEqual((await preview(publicIPs)).locationIPs, [])
+  const expanded = await preview(publicIPs+'&userId=demo-0')
+  assert.deepEqual(expanded.locationIPs, expanded.items.map(row=>row.ip))
+  assert.deepEqual(logs.locationIPs, logs.items.map(row=>row.details.clientIp).filter(ip=>ip==='198.51.100.7'))
   assert.deepEqual(await preview(publicIPs+'&serverId=lan'),await preview(publicIPs))
   await assert.rejects(summary('&serverId=unknown'),/服务不存在/)
 })
@@ -362,4 +371,41 @@ test('late summary cannot replace a newer server selection and pure DNS does not
     session.value=old
     state.selectedServer.value=''
   }
+})
+
+test('location batches skip empty pages, deduplicate and ignore late or failed responses', async t => {
+  const { useLocations } = await loadDashboard('../src/locations.ts')
+  const page = ref([])
+  const requests = []
+  t.mock.method(globalThis, 'fetch', (path, options) => {
+    const pending = Promise.withResolvers()
+    requests.push({path, ...options, ...pending})
+    return pending.promise
+  })
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const labels = scope.run(() => useLocations(() => page.value))
+  assert.equal(requests.length, 0)
+  page.value = ['8.8.8.8', '8.8.8.8']
+  await nextTick()
+  assert.equal(requests[0].path, '/api/v1/ip-locations')
+  assert.equal(requests[0].method, 'POST')
+  assert.deepEqual(JSON.parse(requests[0].body), {ips:['8.8.8.8']})
+  page.value = ['1.1.1.1']
+  await nextTick()
+  assert.ok(requests[0].signal.aborted)
+  requests[1].resolve(Response.json({'1.1.1.1':'Current'}))
+  await new Promise(setImmediate)
+  requests[0].resolve(Response.json({'8.8.8.8':'Previous'}))
+  await new Promise(setImmediate)
+  assert.deepEqual(labels.value, {'1.1.1.1':'Current'})
+  page.value = []
+  await nextTick()
+  assert.deepEqual(labels.value, {})
+  assert.equal(requests.length, 2)
+  page.value = ['8.8.4.4']
+  await nextTick()
+  requests[2].reject(new TypeError('offline'))
+  await new Promise(setImmediate)
+  assert.deepEqual(labels.value, {})
 })

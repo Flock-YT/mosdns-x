@@ -70,7 +70,7 @@ for (let m=0;m<7*1440;m++){
 }
 // Use reserved documentation addresses to simulate public clients offline.
 function demoIP({userId,time}) {
-  if(!userId) return '192.168.1.'+(time%18+2)
+  if(!userId) return time%4 ? '192.168.1.'+(time%18+2) : '198.51.100.7'
   const i = time % (userId === 'demo-0' ? 23 : 5)
   return i % 2 ? '2001:db8:21:abcd::' + i : '192.0.2.' + (i+1)
 }
@@ -180,9 +180,14 @@ export async function api(path,method='GET',body={}) {
   const [route,search]=path.split('?')
   if(route==='login')return {publicURL,servers,listeners,csrf:''}
   if(route==='logout')return {}
-  if(route==='summary'||route==='logs')return query(new URLSearchParams(search),route==='logs')
-  if(route==='security/non-doh-ips')return query(new URLSearchParams(search),true,false,true)
-  if(route==='security/client-ips')return query(new URLSearchParams(search),true,true)
+  if(route==='summary')return query(new URLSearchParams(search),false)
+  if(route==='logs'||route==='security/non-doh-ips'||route==='security/client-ips'){
+    const page=query(new URLSearchParams(search),true,route==='security/client-ips',route==='security/non-doh-ips')
+    page.locationIPs=page.items.map(row=>row.ip||row.details?.clientIp).filter(ip=>ip && !ip.startsWith('192.168.'))
+    return page
+  }
+  if(route==='ip-locations')return Object.fromEntries(body.ips.map(ip=>[ip,ip.includes(':')?
+    '🇯🇵-Tokyo-Tokyo-Example Network':'🇨🇳-Guangxi Zhuangzu-Baise-China Telecom']))
   if(route==='audit')return {entries:[...entries]}
   if(route==='settings/login'){
     if(method==='PUT'){

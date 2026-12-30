@@ -29,8 +29,9 @@ export type LogItem = {
   }
   time: number; serverId: string; userId: string; domain: string; type: string; rcode: string; protocol: string; latencyMs: number
 }
-export type LogPage = { items: LogItem[]; nextCursor: string; storage: StorageHealth }
+export type LogPage = { locationIPs?: string[]; items: LogItem[]; nextCursor: string; storage: StorageHealth }
 export type ClientIPPage = {
+  locationIPs?: string[]
   items: { serverId?: string; userId?: string; ip?: string; addresses: number; requests: number }[]
   total: number; from: number; to: number; storage: StorageHealth
 }

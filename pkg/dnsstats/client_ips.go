@@ -66,27 +66,38 @@ func clientIPKey(user, protocol, raw string) []byte {
 	if user == "" || (protocol != "DoH" && protocol != "DoH2" && protocol != "DoH3") {
 		return nil
 	}
+	ip := PublicClientIP(raw)
+	if !ip.IsValid() {
+		return nil
+	}
+	return ip.AppendTo(append([]byte(user), 0))
+}
+
+// PublicClientIP normalizes a client address using the public IP statistics
+// policy, independently of the protocol and the presence of a DoH account.
+// Invalid and non-public addresses return the zero value.
+func PublicClientIP(raw string) netip.Addr {
 	ip, err := netip.ParseAddr(raw)
 	if err != nil {
-		return nil
+		return netip.Addr{}
 	}
 	ip = ip.WithZone("").Unmap()
 	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
-		return nil
+		return netip.Addr{}
 	}
 	reserved := specialIPv4
 	if ip.Is6() {
 		if !globalIPv6.Contains(ip) {
-			return nil
+			return netip.Addr{}
 		}
 		reserved = specialIPv6
 	}
 	for _, p := range reserved {
 		if p.Contains(ip) {
-			return nil
+			return netip.Addr{}
 		}
 	}
-	return ip.AppendTo(append([]byte(user), 0))
+	return ip
 }
 
 // Build indexes only for new segments. An unindexed, nonempty segment can

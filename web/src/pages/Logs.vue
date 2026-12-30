@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { ChevronLeft, ChevronRight, CircleAlert, Search, FilterX, LoaderCircle, Trash2 } from '@lucide/vue'
-import { api, errorText, type LogPage, type LogItem } from '../api'
+import { api, errorText, type LogPage } from '../api'
 import { users, servers, serverName, selectedServer, scopeHasDoH, selectedUser, selectedDomain, clearFilters, userMap, userName, loadLogUsers, inspectLog, notify, queryString, refreshVersion, interval, failureLogs, page } from '../state'
 import { ms, stamp } from '../format'
+import { useLocations } from '../locations'
+import LocationSource from '../components/LocationSource.vue'
 import LogDomain from '../components/LogDomain.vue'
 import Empty from '../components/Empty.vue'
 import StorageNotice from '../components/StorageNotice.vue'
@@ -12,12 +14,13 @@ import ClearDataDialog from '../components/ClearDataDialog.vue'
 const domain = ref('')
 const type = ref('')
 const code = ref(failureLogs.value ? 'SERVFAIL' : '')
-const details = ref<LogItem[]>([])
-const storage = ref<LogPage['storage']>()
+const result = ref<LogPage>()
+const details = computed(() => result.value?.items || [])
 const cursor = ref('')
 const pages = ref([''])
 const error = ref('')
 const loading = ref(false)
+const locations = useLocations(() => loading.value ? undefined : result.value?.locationIPs)
 const confirmClear = ref(false)
 const filterKey = computed(()=>[interval.value.from, interval.value.to, selectedServer.value, selectedUser.value,selectedDomain.value,refreshVersion.value])
 let pending:AbortController | undefined
@@ -37,17 +40,16 @@ async function load(page=1){
   try{
     const data=await api<LogPage>('logs?'+params,'GET',undefined,controller.signal)
     if(controller.signal.aborted)return
-    storage.value=data.storage
+    result.value=data
     pages.value=page===1?['']:[...pages.value.slice(0,page-1),next]
     cursor.value=data.nextCursor
-    details.value=data.items||[]
     void loadLogUsers(details.value, controller.signal).catch(()=>{
       if(!controller.signal.aborted)notify('无法读取历史用户名，暂时显示用户 ID 前缀。')
     })
   }catch(e){
     if(controller.signal.aborted)return
     error.value=errorText(e)
-    details.value=[]
+    result.value=undefined
     cursor.value=''
     pages.value=['']
   }finally{if(!controller.signal.aborted)loading.value=false}
@@ -66,7 +68,7 @@ watch(filterKey,()=>load(),{immediate:true})
 onBeforeUnmount(()=>pending?.abort())
 </script>
 <template>
-  <StorageNotice :storage="storage" />
+  <StorageNotice :storage="result?.storage" />
   <section class="panel">
     <form class="cluster panel-title" @submit.prevent="search">
       <select v-if="scopeHasDoH" v-model="selectedUser" aria-label="用户">
@@ -86,11 +88,14 @@ onBeforeUnmount(()=>pending?.abort())
     <div v-else-if="loading" class="notice" role="status"><LoaderCircle class="spin"/>正在读取明细…</div>
     <Empty v-else-if="!details.length" title="没有匹配的查询明细" />
     <template v-else>
+      <LocationSource v-if="Object.keys(locations).length" />
       <div class="log headings"><span>时间 ↓</span><span>用户</span><span>域名</span><span>请求IP</span><span>类型</span><span>协议</span><span>响应码</span><span>耗时</span></div>
       <div class="log" v-for="(row,i) in details" :key="i">
         <small>{{ stamp(row.time) }}<span class="source" v-if="servers.length > 1 && !selectedServer">{{ serverName(row.serverId) }}</span></small><b class="wrap">{{ userName(row.userId) }}</b>
         <LogDomain class="log-domain" :row="row" @inspect="inspectLog(row)" />
-        <span class="client"><span>请求IP </span>{{ row.details?.clientIp || '—' }}</span>
+        <span class="client"><span>请求IP </span>{{ row.details?.clientIp || '—' }}
+          <small v-if="row.details?.clientIp && locations[row.details.clientIp]">{{ locations[row.details.clientIp] }}</small>
+        </span>
         <span>{{ row.type }}</span><span>{{ row.protocol }}</span>
         <span class="badge" :class="{warn:row.rcode!=='NOERROR'}">{{ row.rcode }}</span>
         <span>{{ ms(row.latencyMs) }} ms</span>
@@ -113,6 +118,7 @@ form .domain {flex:2 1 160px}
 select {max-width:200px}
 .log {display:grid;grid-template-columns:94px minmax(68px,.8fr) minmax(145px,2.1fr) minmax(114px,1.15fr) 55px 48px 108px 80px;gap:10px;align-items:center;padding:13px 6px;font-size:13px;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .client > span{display:none}
+.client > small{display:block;margin-top:3px;line-height:1.4}
 .badge {justify-self:start}
 .log > :last-child{text-align:right}
 .headings {color:var(--dim);background:var(--bg);font-weight:550;border-radius:8px;border-top:0}

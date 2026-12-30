@@ -317,7 +317,7 @@ func (c *Console) usage(r *request) (any, error) {
 		if nonDoH {
 			result, err := c.stats.NonDoHRemoteIPs(r.Context(), from, to, scope.ServerID, page)
 			c.auditHealth(&result.Storage)
-			return result, err
+			return withLocationIPs(result), err
 		}
 		var ids []string
 		if id == "" {
@@ -327,7 +327,7 @@ func (c *Console) usage(r *request) (any, error) {
 		}
 		result, err := c.stats.ClientIPsContext(r.Context(), from, to, id, page, ids)
 		c.auditHealth(&result.Storage)
-		return result, err
+		return withLocationIPs(result), err
 	}
 	if r.Pattern == "GET "+apiPath+"summary" {
 		summary, err := c.stats.SummaryFor(r.Context(), from, to, scope)
@@ -347,5 +347,5 @@ func (c *Console) usage(r *request) (any, error) {
 		return nil, invalid("分页位置无效，请重新查询")
 	}
 	c.auditHealth(&page.Storage)
-	return page, err
+	return withLogIPs(page), err
 }
