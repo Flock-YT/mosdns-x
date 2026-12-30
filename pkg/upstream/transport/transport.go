@@ -30,6 +30,7 @@ import (
 	"github.com/miekg/dns"
 	"go.uber.org/zap"
 
+	"github.com/pmkol/mosdns-x/pkg/upstream/attempt"
 	"github.com/pmkol/mosdns-x/pkg/utils"
 )
 
@@ -181,16 +182,16 @@ func (t *Transport) Close() error {
 func (t *Transport) exchangeWithPipelineConn(ctx context.Context, m *dns.Msg) (*dns.Msg, error) {
 	const maxRetry = 3
 
-	attempt := 0
+	tries := 0
 	var latestErr error
 	for {
-		attempt++
+		tries++
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 
 		if latestErr != nil {
-			t.opts.Logger.Debug("retrying pipeline connection", zap.NamedError("previous_err", latestErr), zap.Int("attempt", attempt))
+			t.opts.Logger.Debug("retrying pipeline connection", zap.NamedError("previous_err", latestErr), zap.Int("attempt", tries))
 		}
 
 		conn, allocatedQid, isNewConn, wg, err := t.getPipelineConn()
@@ -198,11 +199,15 @@ func (t *Transport) exchangeWithPipelineConn(ctx context.Context, m *dns.Msg) (*
 			return nil, err
 		}
 
+		if latestErr != nil {
+			attempt.Retry(ctx, nil, latestErr)
+		}
 		r, err := conn.exchangePipeline(ctx, m, allocatedQid)
 		wg.Done()
 
 		if err != nil {
-			if !isNewConn && attempt <= maxRetry {
+			if !isNewConn && tries <= maxRetry {
+				latestErr = err
 				continue
 			}
 			return nil, err
@@ -247,16 +252,16 @@ func (t *Transport) exchangeWithoutConnReuse(ctx context.Context, m *dns.Msg) (*
 func (t *Transport) exchangeWithReusableConn(ctx context.Context, m *dns.Msg) (*dns.Msg, error) {
 	const maxRetry = 3
 
-	attempt := 0
+	tries := 0
 	var latestErr error
 	for {
-		attempt++
+		tries++
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 
 		if latestErr != nil {
-			t.opts.Logger.Debug("retrying reusable connection", zap.NamedError("previous_err", latestErr), zap.Int("attempt", attempt))
+			t.opts.Logger.Debug("retrying reusable connection", zap.NamedError("previous_err", latestErr), zap.Int("attempt", tries))
 		}
 
 		conn, isNewConn, err := t.getReusableConn()
@@ -264,10 +269,14 @@ func (t *Transport) exchangeWithReusableConn(ctx context.Context, m *dns.Msg) (*
 			return nil, err
 		}
 
+		if latestErr != nil {
+			attempt.Retry(ctx, nil, latestErr)
+		}
 		r, err := conn.exchangeConnReuse(ctx, m)
 		t.releaseReusableConn(conn, err)
 		if err != nil {
-			if !isNewConn && attempt <= maxRetry {
+			if !isNewConn && tries <= maxRetry {
+				latestErr = err
 				continue
 			}
 			return nil, err

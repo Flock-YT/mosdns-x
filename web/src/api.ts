@@ -11,7 +11,9 @@ export type Audit = { time: number; action: string; detail: string }
 export type Row = { name: string; count: number }
 export type Point = { time: number; total: number; failed: number; rejected: number }
 export type StorageHealth = { bytes: number; freeBytes: number; dropped: number; lastError: string; lastDrop: number }
+export type UpstreamRow = Row & { success: number; failed: number; avgMs: number }
 export type Summary = {
+  upstreams: UpstreamRow[]
   liveQps: number
   total: number; active: number; failed: number; rejected: number; malformed: number
   avgMs: number; p95Ms: number

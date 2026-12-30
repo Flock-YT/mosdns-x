@@ -32,6 +32,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/pmkol/mosdns-x/pkg/dnsutils"
+	"github.com/pmkol/mosdns-x/pkg/upstream/attempt"
 )
 
 const (
@@ -47,6 +48,7 @@ const (
 
 // RequestMeta represents some metadata about the request.
 type RequestMeta struct {
+	ObserveUpstream attempt.Observer
 	// ClientAddr contains the client ip address.
 	// It might be zero/invalid.
 	clientAddr netip.Addr

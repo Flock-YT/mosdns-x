@@ -248,3 +248,37 @@ func TestLocationTimeoutDoesNotPoisonCache(t *testing.T) {
 	})
 	require.Equal(t, "Recovered", locationsFor(t, b, "8.8.8.8")["8.8.8.8"])
 }
+
+func TestAnswerLocationsOnlyOnDemand(t *testing.T) {
+	c, _ := setup(t)
+	defer c.Close()
+	b := login(t, c, testPassword)
+	var calls atomic.Int32
+	c.locations.client.Transport = locationTransport(func(r *http.Request) (int, string) {
+		calls.Add(1)
+		if r.URL.Query().Get("ip") != "14.152.80.98" {
+			t.Errorf("unexpected address %q", r.URL.Query().Get("ip"))
+		}
+		return 200, `{"country_code":"CN","region_name":"Guangdong","city_name":"Guangzhou","as":"Example Network"}`
+	})
+	at := time.Now().Add(-time.Second)
+	c.stats.Record(dnsstats.Event{Time: at, Domain: "example.test", Type: "A", RCode: "NOERROR", Details: &dnsstats.LogDetails{
+		ClientIP: "10.0.0.1", CacheHit: true, Answers: []dnsstats.Answer{
+			{Type: "A", Value: "14.152.80.98", TTL: 9}, {Type: "A", Value: "14.152.80.94", TTL: 9},
+		},
+	}})
+	var page struct {
+		dnsstats.LogPage
+		locationIPs
+	}
+	path := fmt.Sprintf("logs?from=%d&to=%d", at.Unix()-60, at.Unix()+60)
+	require.NoError(t, json.Unmarshal(b.send(t, "GET", path, "", 200).Body.Bytes(), &page))
+	require.Empty(t, page.IPs)
+	require.Len(t, page.Items, 1)
+	require.Len(t, page.Items[0].Details.Answers, 2)
+	require.Zero(t, calls.Load())
+	for _, a := range page.Items[0].Details.Answers {
+		require.Equal(t, "🇨🇳-Guangdong-Guangzhou-Example Network", locationsFor(t, b, a.Value)[a.Value])
+	}
+	require.EqualValues(t, 1, calls.Load())
+}

@@ -39,6 +39,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/pmkol/mosdns-x/pkg/dnsutils"
+	"github.com/pmkol/mosdns-x/pkg/upstream/attempt"
 	"github.com/pmkol/mosdns-x/pkg/upstream/bootstrap"
 	D "github.com/pmkol/mosdns-x/pkg/upstream/dialer"
 	"github.com/pmkol/mosdns-x/pkg/upstream/doh"
@@ -386,6 +387,7 @@ func (u *udpWithFallback) ExchangeContext(ctx context.Context, q *dns.Msg) (*dns
 		return nil, err
 	}
 	if m.Truncated {
+		attempt.Retry(ctx, m, nil)
 		return u.t.ExchangeContext(ctx, q)
 	}
 	return m, nil

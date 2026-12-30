@@ -29,24 +29,25 @@ type Heat struct {
 	Count uint64 `json:"count"`
 }
 type Summary struct {
-	Total     uint64  `json:"total"`
-	LiveQPS   float64 `json:"liveQps"`
-	Active    int     `json:"active"`
-	Failed    uint64  `json:"failed"`
-	Rejected  uint64  `json:"rejected"`
-	Malformed uint64  `json:"malformed"`
-	AvgMs     float64 `json:"avgMs"`
-	P95Ms     float64 `json:"p95Ms"`
-	Trend     []Point `json:"trend"`
-	Users     []Count `json:"users"`
-	Domains   []Count `json:"domains"`
-	Failures  []Count `json:"failures"`
-	Types     []Count `json:"types"`
-	RCodes    []Count `json:"rcodes"`
-	Protocols []Count `json:"protocols"`
-	Heatmap   []Heat  `json:"heatmap"`
-	Caches    []Cache `json:"caches"`
-	Storage   Storage `json:"storage"`
+	Upstreams []UpstreamRow `json:"upstreams"`
+	Total     uint64        `json:"total"`
+	LiveQPS   float64       `json:"liveQps"`
+	Active    int           `json:"active"`
+	Failed    uint64        `json:"failed"`
+	Rejected  uint64        `json:"rejected"`
+	Malformed uint64        `json:"malformed"`
+	AvgMs     float64       `json:"avgMs"`
+	P95Ms     float64       `json:"p95Ms"`
+	Trend     []Point       `json:"trend"`
+	Users     []Count       `json:"users"`
+	Domains   []Count       `json:"domains"`
+	Failures  []Count       `json:"failures"`
+	Types     []Count       `json:"types"`
+	RCodes    []Count       `json:"rcodes"`
+	Protocols []Count       `json:"protocols"`
+	Heatmap   []Heat        `json:"heatmap"`
+	Caches    []Cache       `json:"caches"`
+	Storage   Storage       `json:"storage"`
 }
 
 const (
@@ -320,11 +321,18 @@ func (s *Store) SummaryFor(ctx context.Context, from, to time.Time, scope Scope)
 	if s.closed {
 		return Summary{}, os.ErrClosed
 	}
-	_, cutoff := s.cutoffs()
+	logCutoff, cutoff := s.cutoffs()
+	to = s.endTime(to)
+	upstreams, err := s.rankUpstreams(ctx, from, to, logCutoff, scope.filter())
+	if err != nil {
+		if ctx.Err() == nil {
+			s.problem("上游统计读取失败，请检查存储目录", 0)
+		}
+		return Summary{}, err
+	}
 	if from.Before(cutoff) {
 		from = cutoff
 	}
-	to = s.endTime(to)
 	empty := !from.Before(to)
 	from = from.Truncate(time.Minute)
 	to = to.Add(time.Minute - time.Nanosecond).Truncate(time.Minute)
@@ -339,6 +347,7 @@ func (s *Store) SummaryFor(ctx context.Context, from, to time.Time, scope Scope)
 			s.problem("清理域名排行临时文件失败，请检查存储目录", 0)
 		}
 	}()
+	a.Upstreams = upstreams
 	a.Storage = s.storage()
 	a.LiveQPS = s.live.qps(s.now().Unix(), scope.ServerID)
 	a.Trend = []Point{}

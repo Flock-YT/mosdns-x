@@ -261,9 +261,13 @@ func (a *archive) expireRows(part *segment, before []byte) (err error) {
 				}
 				// A partially expired hour must use the remaining rows.
 				// Discard its whole-hour index in the same transaction.
-				if n == 0 && tx.Bucket(clientIPBucket) != nil {
-					if err := tx.DeleteBucket(clientIPBucket); err != nil {
-						return err
+				if n == 0 {
+					for _, name := range [][]byte{clientIPBucket, upstreamTotals} {
+						if tx.Bucket(name) != nil {
+							if err := tx.DeleteBucket(name); err != nil {
+								return err
+							}
+						}
 					}
 				}
 				if err := c.Delete(); err != nil {

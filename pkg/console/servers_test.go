@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/pmkol/mosdns-x/pkg/dnsstats"
+	"github.com/pmkol/mosdns-x/pkg/upstream/attempt"
 	"github.com/stretchr/testify/require"
 )
 
@@ -25,6 +27,7 @@ func TestMultiServerAPI(t *testing.T) {
 	at := time.Now().Add(-time.Second)
 	params := fmt.Sprintf("?from=%d&to=%d", at.Add(-time.Minute).Unix(), at.Add(time.Minute).Unix())
 	for _, srv := range servers {
+		c.stats.RecordUpstream(at, dnsstats.Scope{ServerID: srv.ID, Domain: "dns.test"}, "dns.test:53", 12*time.Millisecond, attempt.Success)
 		c.stats.Record(dnsstats.Event{Time: at, ServerID: srv.ID, Protocol: "UDP", Type: "A", RCode: "NOERROR", Domain: "dns.test", Details: &dnsstats.LogDetails{ClientIP: "10.0.0.1"}})
 	}
 	c.stats.Record(dnsstats.Event{Time: at, ServerID: "one", UserID: "u", Protocol: "DoH", Type: "A", RCode: "NOERROR", Domain: "dns.test", Details: &dnsstats.LogDetails{ClientIP: "1.1.1.1"}})
@@ -38,6 +41,15 @@ func TestMultiServerAPI(t *testing.T) {
 		var rows dnsstats.LogPage
 		require.NoError(t, json.Unmarshal(b.send(t, "GET", "summary"+params+suffix, "", 200).Body.Bytes(), &v))
 		require.EqualValues(t, want, v.Total)
+		if strings.Contains(suffix, "userId=") {
+			require.Empty(t, v.Upstreams)
+		} else {
+			expected := uint64(1)
+			if suffix == "" {
+				expected = 2
+			}
+			require.Equal(t, []dnsstats.UpstreamRow{{Name: "dns.test:53", Count: expected, Success: expected, AvgMs: 12}}, v.Upstreams)
+		}
 		require.NoError(t, json.Unmarshal(b.send(t, "GET", "logs"+params+suffix+"&domain=test&type=A&rcode=NOERROR", "", 200).Body.Bytes(), &rows))
 		require.Len(t, rows.Items, want)
 	}

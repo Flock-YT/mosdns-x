@@ -12,6 +12,7 @@ import (
 	"github.com/pmkol/mosdns-x/coremain"
 	"github.com/pmkol/mosdns-x/pkg/query_context"
 	"github.com/pmkol/mosdns-x/pkg/upstream"
+	"github.com/pmkol/mosdns-x/pkg/upstream/attempt"
 )
 
 func TestLogAddress(t *testing.T) {
@@ -79,4 +80,50 @@ func TestDispatchedUpstreams(t *testing.T) {
 			require.Equal(t, want, q.Trace.Upstreams())
 		})
 	}
+}
+
+type delayedUpstream struct {
+	started chan struct{}
+	wait    bool
+}
+
+func (u delayedUpstream) Address() string { return "a:53" }
+func (u delayedUpstream) Trusted() bool   { return true }
+func (u delayedUpstream) Exchange(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
+	if u.wait {
+		close(u.started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	<-u.started
+	return new(dns.Msg).SetReply(q), nil
+}
+
+func TestParallelAttemptsOutliveWinner(t *testing.T) {
+	f, err := newFastForward(coremain.NewBP("test", PluginType, nil, nil), &Args{
+		Upstream: []*UpstreamConfig{{Addr: "https://test.example/secret"}, {Addr: "https://test.example/secret"}},
+	})
+	require.NoError(t, err)
+	defer f.Close()
+	require.Equal(t, "test.example:443", f.upstreamWrappers[0].Address())
+	started := make(chan struct{})
+	f.upstreamWrappers[0] = delayedUpstream{started, true}
+	f.upstreamWrappers[1] = delayedUpstream{started, false}
+	results := make(chan attempt.Outcome, 2)
+	meta := &query_context.RequestMeta{ObserveUpstream: func(_ time.Time, _ string, _ time.Duration, outcome attempt.Outcome) { results <- outcome }}
+	q := query_context.NewContext(new(dns.Msg).SetQuestion("example.org.", dns.TypeA), meta)
+	q.Trace = new(query_context.ResponseTrace)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	require.NoError(t, f.exec(ctx, q))
+	cancel()
+	for _, want := range []attempt.Outcome{attempt.Success, attempt.Canceled} {
+		select {
+		case result := <-results:
+			require.Equal(t, want, result)
+		case <-time.After(time.Second):
+			t.Fatal("missing attempt")
+		}
+	}
+	require.Equal(t, []string{"test.example:443"}, q.Trace.Upstreams())
 }

@@ -57,7 +57,8 @@ const (
 
 type record struct {
 	Event
-	cache Cache
+	cache    Cache
+	upstream upstreamEvent
 }
 
 // Sending a command through the same queue as incoming events provides an
@@ -73,6 +74,7 @@ type request struct {
 type Store struct {
 	dir         string
 	logs, stats *archive
+	upstreams   *archive
 	inbox       chan request
 	sendMu      sync.RWMutex // protects closing inbox, never held by a disk operation
 	stopped     bool
@@ -108,6 +110,10 @@ func open(dir string, opts Settings, now func() time.Time) (*Store, error) {
 		return nil, err
 	}
 	s.stats, err = loadArchive(filepath.Join(dir, "stats"), 24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	s.upstreams, err = loadArchive(filepath.Join(dir, "upstreams"), time.Hour)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +183,7 @@ func (s *Store) storage() Storage {
 	status := s.health
 	s.healthMu.Unlock()
 	status.FreeBytes = freeBytes(s.dir)
-	status.Bytes = s.logs.bytes.Load() + s.stats.bytes.Load()
+	status.Bytes = s.logs.bytes.Load() + s.stats.bytes.Load() + s.upstreams.bytes.Load()
 	return status
 }
 
@@ -282,7 +288,7 @@ func (s *Store) run() {
 				flush()
 				s.policy.Lock()
 				s.closed = true
-				s.closeErr = errors.Join(s.logs.close(), s.stats.close())
+				s.closeErr = errors.Join(s.logs.close(), s.stats.close(), s.upstreams.close())
 				s.policy.Unlock()
 				return
 			}
@@ -338,7 +344,7 @@ func (s *Store) apply(req request) error {
 	}
 	var err error
 	if req.clear == "logs" || req.clear == "all" {
-		err = s.logs.purge(time.Time{})
+		err = errors.Join(s.logs.purge(time.Time{}), s.upstreams.purge(time.Time{}))
 	}
 	if req.clear == "stats" || req.clear == "all" {
 		err = errors.Join(err, s.stats.purge(time.Time{}))
@@ -362,7 +368,7 @@ func (s *Store) purgeExpired(logs, stats bool) error {
 	lc, sc := s.cutoffs()
 	var err error
 	if logs {
-		err = s.logs.purge(lc)
+		err = errors.Join(s.logs.purge(lc), s.upstreams.purge(lc))
 	}
 	if stats {
 		err = errors.Join(err, s.stats.purge(sc))
@@ -376,10 +382,18 @@ func (s *Store) purgeExpired(logs, stats bool) error {
 func (s *Store) commit(batch []record) {
 	lc, sc := s.cutoffs()
 	logs := make(map[int64][]record)
+	upstreams := make(map[int64][]record)
 	stats := make(map[int64][]record)
 	for i := range batch {
 		e := &batch[i]
 		e.Domain = canonical(e.Domain)
+		if e.upstream.address != "" {
+			if s.opts.LogEnabled && !e.Time.Before(lc) {
+				hour := s.upstreams.period(e.Time)
+				upstreams[hour] = append(upstreams[hour], *e)
+			}
+			continue
+		}
 		e.Type = strings.ToUpper(e.Type)
 		e.RCode = strings.ToUpper(e.RCode)
 		e.Latency = max(e.Latency, 0)
@@ -395,6 +409,11 @@ func (s *Store) commit(batch []record) {
 	for day, events := range stats {
 		if err := s.stats.write(day, events, writeStats); err != nil {
 			s.problem("统计写入失败，请检查磁盘空间和目录权限", len(events))
+		}
+	}
+	for hour, events := range upstreams {
+		if err := s.upstreams.write(hour, events, writeUpstreams); err != nil {
+			s.problem("上游统计写入失败，请检查磁盘空间和目录权限", len(events))
 		}
 	}
 	for hour, events := range logs {

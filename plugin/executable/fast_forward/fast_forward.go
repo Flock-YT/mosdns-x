@@ -151,7 +151,7 @@ func newFastForward(bp *coremain.BP, args *Args) (*fastForward, error) {
 		}
 
 		w := &upstreamWrapper{
-			address: c.Addr,
+			address: address,
 			trusted: c.Trusted,
 			u:       u,
 		}

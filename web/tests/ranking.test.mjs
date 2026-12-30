@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { distribution, rankPage, rankRows, rowsPerPage } from '../src/ranking.ts'
+import { failureRate, distribution, rankPage, rankRows, rowsPerPage } from '../src/ranking.ts'
 
 const sample = Array.from({ length: 12 }, (_, i) => ({ name: 'id-' + i, count: 12 - i }))
 const rows = rankRows(sample, id => 'Alice ' + id.slice(3))
@@ -30,4 +30,15 @@ test('the breakdown uses the whole period, including omitted domains', () => {
   assert.equal(rest, 67)
   assert.deepEqual(distribution([], 0), {top: [], sum: 0, rest: 0})
   assert.equal(distribution(rows.slice(0,1),12).rest, 0)
+})
+
+test('upstream failure rate excludes cancellations and distinguishes unavailable samples', () => {
+  const row = {name:'dns:53', count:100, success:80, failed:10, avgMs:30}
+  assert.equal(failureRate(row), '11.11%')
+  assert.equal(failureRate({success:0,failed:0}), '—')
+  assert.equal(failureRate({success:0,failed:10}), '100.00%')
+  assert.equal(failureRate({success:5,failed:0}), '0.00%')
+  assert.equal(failureRate({success:100000,failed:1}), '< 0.01%')
+  const page = rankPage(rankRows([row]), 'DNS', 1)
+  assert.deepEqual(page.rows, [{...row,rank:1,label:row.name}])
 })

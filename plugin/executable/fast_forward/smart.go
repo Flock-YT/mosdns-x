@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/miekg/dns"
 	"github.com/pmkol/mosdns-x/pkg/query_context"
+	"github.com/pmkol/mosdns-x/pkg/upstream/attempt"
 	"golang.org/x/net/publicsuffix"
 	"hash/fnv"
 	"math"
@@ -233,7 +234,8 @@ func (f *fastForward) exchangeSmart(ctx context.Context, q *query_context.Contex
 	deadline, hasDeadline := ctx.Deadline()
 	short := hasDeadline && time.Until(deadline) < 250*time.Millisecond
 	send := *q.Q()
-	r, err := f.upstreamWrappers[i].Exchange(ctx, &send)
+	u := f.upstreamWrappers[i]
+	r, err := attempt.Exchange(ctx, q.ReqMeta().ObserveUpstream, u.Address(), u.Exchange, &send)
 	outcome := 1
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled):

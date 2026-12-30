@@ -29,6 +29,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/pmkol/mosdns-x/pkg/query_context"
+	"github.com/pmkol/mosdns-x/pkg/upstream/attempt"
 )
 
 type Upstream interface {
@@ -41,6 +42,7 @@ type Upstream interface {
 	// If true, responses from this Upstream will be accepted without checking its rcode.
 	Trusted() bool
 
+	// Address returns a display address without credentials or URL paths.
 	Address() string
 }
 
@@ -72,9 +74,11 @@ func ExchangeParallel(ctx context.Context, qCtx *query_context.Context, upstream
 	}
 
 	q := qCtx.Q()
+	observe := qCtx.ReqMeta().ObserveUpstream
 	t := len(upstreams)
 	if t == 1 {
-		return upstreams[0].Exchange(ctx, q)
+		u := upstreams[0]
+		return attempt.Exchange(ctx, observe, u.Address(), u.Exchange, q)
 	}
 
 	c := make(chan *parallelResult, t) // use buf chan to avoid blocking.
@@ -82,7 +86,7 @@ func ExchangeParallel(ctx context.Context, qCtx *query_context.Context, upstream
 	for _, u := range upstreams {
 		u := u
 		go func() {
-			r, err := u.Exchange(ctx, qCopy)
+			r, err := attempt.Exchange(ctx, observe, u.Address(), u.Exchange, qCopy)
 			c <- &parallelResult{
 				r:    r,
 				err:  err,

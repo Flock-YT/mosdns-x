@@ -41,6 +41,7 @@ import (
 	"github.com/pmkol/mosdns-x/pkg/server"
 	D "github.com/pmkol/mosdns-x/pkg/server/dns_handler"
 	H "github.com/pmkol/mosdns-x/pkg/server/http_handler"
+	"github.com/pmkol/mosdns-x/pkg/upstream/attempt"
 )
 
 const defaultQueryTimeout = time.Second * 5
@@ -301,6 +302,13 @@ func (h lifecycleHandler) ServeDNSWithFinalizer(ctx context.Context, msg *dns.Ms
 	e.SummaryOnly = !stats.LogEnabled()
 	if !e.SummaryOnly {
 		trace = new(query_context.ResponseTrace)
+		// Capture immutable dimensions only. Losing branches can finish after resolve.
+		scope := dnsstats.Scope{ServerID: e.ServerID, UserID: e.UserID, Domain: e.Domain}
+		local := *meta
+		local.ObserveUpstream = func(start time.Time, address string, elapsed time.Duration, result attempt.Outcome) {
+			stats.RecordUpstream(start, scope, address, elapsed, result)
+		}
+		meta = &local
 		e.Details = &dnsstats.LogDetails{IncomingECS: dnsutils.ECSPrefix(msg)}
 		if ip := meta.GetClientAddr(); ip.IsValid() {
 			e.Details.ClientIP = ip.WithZone("").String()

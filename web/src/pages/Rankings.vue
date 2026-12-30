@@ -1,37 +1,49 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import {
-  Activity, ArrowDown, Check, ChevronLeft, ChevronRight, Globe2, History,
+  Activity, ArrowDown, Server, Check, ChevronLeft, ChevronRight, Globe2, History,
   UsersRound, Search, ShieldCheck, TriangleAlert,
 } from '@lucide/vue'
 import { userName, go, scopeHasDoH, rankingKind as kind, selectedUser, selectedDomain, selectUser, selectDomain, summary } from '../state'
 import { num, percent, short } from '../format'
 import { distribution, rankPage, rankRows, rowsPerPage } from '../ranking'
 import Empty from '../components/Empty.vue'
+import UpstreamTable from '../components/UpstreamTable.vue'
 import UserIcon from '../components/UserIcon.vue'
 
 const tabs = [
   { key: 'users', label: '用户', icon: UsersRound, href: '#ranking' },
   { key: 'domains', label: '查询域名', icon: Globe2, href: '#ranking/domains' },
   { key: 'failures', label: '解析失败', icon: TriangleAlert, href: '#ranking/failures' },
+  { key: 'upstreams', label: '最频繁的上游', icon: Server, href: '#ranking/upstreams' },
 ] as const
 const data = computed(() => summary.value!)
 const isUserRanking = computed(() => kind.value === 'users')
+const upstream = computed(() => kind.value === 'upstreams')
 const failed = computed(() => kind.value === 'failures')
 const selected = computed(() => isUserRanking.value ? selectedUser.value : selectedDomain.value)
-const total = computed(() => isUserRanking.value
-  ? data.value.users.reduce((n,row)=>n+row.count,0)
-  : failed.value ? data.value.failed : data.value.total)
+const total = computed(() => upstream.value
+  ? data.value.upstreams.reduce((n, row) => n + row.count, 0)
+  : isUserRanking.value
+    ? data.value.users.reduce((n,row)=>n+row.count,0)
+    : failed.value ? data.value.failed : data.value.total)
 const availableTabs = computed(() => tabs.filter(tab => tab.key !== 'users' || scopeHasDoH.value))
-const rows = computed(() => rankRows(data.value[kind.value], key => isUserRanking.value ? userName(key) : key))
+const upstreamRows = computed(() => rankRows(data.value.upstreams))
+const rows = computed(() => kind.value === 'upstreams'
+  ? upstreamRows.value
+  : rankRows(data.value[kind.value], key => isUserRanking.value ? userName(key) : key))
 const chart = computed(() => distribution(rows.value, total.value))
 const query = ref('')
 const page = ref(1)
 const size = ref(rowsPerPage)
-const result = computed(() => rankPage(rows.value, query.value, page.value, size.value))
+const result = computed(() => {
+  const args = [query.value, page.value, size.value] as const
+  if (kind.value === 'upstreams') return { upstream: true, ...rankPage(upstreamRows.value, ...args) } as const
+  return { upstream: false, ...rankPage(rows.value, ...args) } as const
+})
 const sizes = computed(() => [rowsPerPage, 12, 24, 50, 100].filter((n, i, options) =>
   !i || options[i - 1] < rows.value.length || n === size.value))
-const scope = computed(() => isUserRanking.value ? '用户' : '域名')
+const scope = computed(() => upstream.value ? '上游' : isUserRanking.value ? '用户' : '域名')
 const countTitle = computed(() => failed.value ? '失败次数' : '查询次数')
 const heading = computed(() => ['','第一名','前两名','前三名'][chart.value.top.length])
 watch(kind, () => { query.value = ''; page.value = 1 })
@@ -39,7 +51,8 @@ watch([query, size], () => { page.value = 1 })
 watch(() => result.value.pages, max => { page.value = Math.min(page.value, max) })
 
 function choose(key: string) {
-  if (isUserRanking.value) selectUser(key)
+  if (upstream.value) query.value = query.value === key ? '' : key
+  else if (isUserRanking.value) selectUser(key)
   else selectDomain(key)
 }
 function logs(key: string) {
@@ -67,7 +80,7 @@ function logs(key: string) {
 
     <div v-if="rows.length" class="breakdown">
       <div class="volume">
-        <div class="row"><Activity :size="16"/>{{ failed ? 'SERVFAIL 总量' : isUserRanking ? '用户查询量' : '查询总量' }}</div>
+        <div class="row"><Activity :size="16"/>{{ upstream ? '上游请求量' : failed ? 'SERVFAIL 总量' : isUserRanking ? '用户查询量' : '查询总量' }}</div>
         <b :title="num(total)">{{ short(total) }}</b><small>次</small>
       </div>
       <div class="mix">
@@ -81,7 +94,7 @@ function logs(key: string) {
         </div>
         <div class="legend">
           <button v-for="item in chart.top" :key="item.name" :data-rank="item.rank"
-                  :aria-pressed="selected===item.name" :aria-label="item.label + ' ' + percent(item.count,total)"
+                  :aria-pressed="upstream ? query===item.name : selected===item.name" :aria-label="item.label + ' ' + percent(item.count,total)"
                   :title="item.label+' · '+percent(item.count,total)"
                   @click="choose(item.name)">
             <i/><span>{{ item.label }}</span><small>{{ percent(item.count, total) }}</small>
@@ -96,7 +109,8 @@ function logs(key: string) {
       <button class="link" @click="query=''">清空搜索</button>
     </Empty>
     <template v-else>
-      <div class="table" :key="kind">
+      <UpstreamTable v-if="result.upstream" class="upstream-table" :rows="result.rows" :total="total"/>
+      <div v-else class="table" :key="kind">
         <div class="line labels">
           <div class="columns">
             <span>排名</span><span>{{ isUserRanking ? '用户名' : '域名' }}</span>
@@ -128,7 +142,7 @@ function logs(key: string) {
         </div>
       </div>
       <div v-if="query.trim() || result.count>rowsPerPage" class="footer">
-        <span>{{ query.trim() ? '匹配 ' + num(result.count) + ' 项' : !isUserRanking && rows.length===100 ? '前 100 项' : '共 ' + num(result.count) + ' 项' }}</span>
+        <span>{{ query.trim() ? '匹配 ' + num(result.count) + ' 项' : !upstream && !isUserRanking && rows.length===100 ? '前 100 项' : '共 ' + num(result.count) + ' 项' }}</span>
         <div v-if="result.count>rowsPerPage" class="pager">
           <select v-model="size" aria-label="每页条数">
             <option v-for="n in sizes" :key="n" :value="n">每页 {{ n }} 条</option>
@@ -202,6 +216,7 @@ nav a[aria-current]::after {content:'';position:absolute;inset:auto 0 -1px;heigh
 .legend button:hover,.legend button[aria-pressed=true] {color:var(--blue);text-decoration:underline}
 .legend i {width:8px;height:8px;flex-shrink:0;border-radius:50%}
 .legend span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.upstream-table {margin:0 var(--inset) 14px}
 .table {margin:0 calc(var(--inset) - 10px);animation:enter .2s}
 .table:last-child {padding-bottom:12px}
 .line {display:grid;grid-template-columns:minmax(0,1fr) 42px;gap:clamp(8px,2cqw,24px);align-items:center;padding:0 10px}
@@ -231,6 +246,14 @@ b.amount {font-size:15px;letter-spacing:-.2px}
 .pager select {min-height:32px;background:var(--paper);border-color:var(--line);padding:4px 6px;font-size:12px;border-radius:9px}
 .pager button {border:1px solid var(--line);height:32px;width:32px}
 .pager button:disabled {opacity:.35}
+@container (max-width:880px) {
+  .toolbar {flex-wrap:wrap;gap:0}
+  .search {width:100%;margin-block:10px}
+  nav {width:100%;justify-content:space-between;gap:6px;flex-wrap:wrap}
+}
+@container (max-width:540px) {
+  nav a svg, nav a span {display:none}
+}
 @container (max-width:720px) {
   nav {gap:15px}
   nav a {font-size:14px;gap:5px}

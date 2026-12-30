@@ -33,6 +33,7 @@ export function serverName(id: string) {
 }
 export const rankingKind = computed(() => {
   if (hash.value === '#ranking/domains' || (hash.value === '#ranking' && !scopeHasDoH.value)) return 'domains'
+  if (hash.value === '#ranking/upstreams') return 'upstreams'
   if (hash.value === '#ranking/failures') return 'failures'
   return 'users'
 })
@@ -184,7 +185,7 @@ export async function refresh(auto = false) {
     if (page.value === 'logs') return
     const data = await api<Summary>('summary?' + query, 'GET', undefined, signal)
     if (seq !== token) return
-    for (const k of ['users','domains','failures','types','protocols','rcodes','trend','heatmap','caches'] as const) data[k] ??= []
+    for (const k of ['users','domains','failures','upstreams','types','protocols','rcodes','trend','heatmap','caches'] as const) data[k] ??= []
     summary.value = data
   }
   const loadSettings = async () => {

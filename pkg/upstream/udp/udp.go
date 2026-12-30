@@ -33,6 +33,7 @@ import (
 
 	"github.com/pmkol/mosdns-x/pkg/dnsutils"
 	"github.com/pmkol/mosdns-x/pkg/pool"
+	"github.com/pmkol/mosdns-x/pkg/upstream/attempt"
 	"github.com/pmkol/mosdns-x/pkg/upstream/transport"
 )
 
@@ -353,6 +354,7 @@ func (u *Upstream) ExchangeContext(ctx context.Context, q *dns.Msg) (*dns.Msg, e
 			if u.tcpTransport == nil {
 				return nil, errors.New("truncated response but tcpTransport is nil")
 			}
+			attempt.Retry(ctx, resp, nil)
 			resp, err := u.tcpTransport.ExchangeContext(ctx, q)
 			if err != nil {
 				return nil, err

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { ArrowLeft, CalendarDays, CalendarClock, X, FilterX, UserRound, Globe2 } from '@lucide/vue'
 import {
-  page, interval, range, previousPeriod, backToPeriod, setPeriod, setCustom, selectedUser, selectedDomain,
+  page, rankingKind, interval, range, previousPeriod, backToPeriod, setPeriod, setCustom, selectedUser, selectedDomain,
   clearFilters, filtered, userName, settings, selectedServer,
 } from '../state'
 import ServerSelect from './ServerSelect.vue'
@@ -13,8 +13,8 @@ const presets = [3600, 86400, 86400 * 7, 86400 * 30]
 const show = ref(false)
 const start = ref('')
 const end = ref('')
-const logs = computed(() => page.value === 'logs')
-const retention = computed(() => logs.value ? settings.value?.logDays : settings.value?.statsDays)
+const usesLogRetention = computed(() => page.value === 'logs' || rankingKind.value === 'upstreams')
+const retention = computed(() => usesLogRetention.value ? settings.value?.logDays : settings.value?.statsDays)
 const outside = computed(() => retention.value && interval.value.from < Math.floor(Date.now()/1000) - retention.value * 86400)
 const invalid = computed(() => {
   const a = Date.parse(start.value), b = Date.parse(end.value)
@@ -56,9 +56,9 @@ function submit() {
       <button v-if="selectedDomain" class="tag" @click="selectedDomain=''"><Globe2 :size="15" />{{ selectedDomain }}<X :size="14" /></button>
       <button class="link" @click="clearFilters"><FilterX :size="15" />清除筛选</button>
     </div>
-    <div v-if="outside || (logs && settings && !settings.logEnabled)" class="small query-note">
-      <span v-if="logs && !settings?.logEnabled">已停止记录新明细。 </span>
-      <span v-if="outside">{{ logs ? '明细' : '统计' }}仅保留最近 {{ retention }} 天</span>
+    <div v-if="outside || (usesLogRetention && settings && !settings.logEnabled)" class="small query-note">
+      <span v-if="usesLogRetention && !settings?.logEnabled">已停止记录新明细。 </span>
+      <span v-if="outside">{{ usesLogRetention ? '明细' : '统计' }}仅保留最近 {{ retention }} 天</span>
       <a class="link" href="#settings">调整保留期限</a>
     </div>
   </div>

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/pmkol/mosdns-x/pkg/dnsutils"
+	"github.com/pmkol/mosdns-x/pkg/upstream"
 
 	"github.com/miekg/dns"
 )
@@ -42,7 +43,7 @@ func newUDPME(addr string, trusted bool) *udpmeUpstream {
 }
 
 func (u *udpmeUpstream) Address() string {
-	return u.addr
+	return upstream.LogAddress("udpme://"+u.addr, "")
 }
 
 func (u *udpmeUpstream) Trusted() bool {

@@ -74,6 +74,10 @@ function demoIP({userId,time}) {
   const i = time % (userId === 'demo-0' ? 23 : 5)
   return i % 2 ? '2001:db8:21:abcd::' + i : '192.0.2.' + (i+1)
 }
+function demoUpstreams(row) {
+  if (row.latencyMs < 2 && row.rcode === 'NOERROR') return []
+  return row.time%2 ? ['dns.example.net:443（192.0.2.53:443）'] : ['192.0.2.53:53','[2001:db8::53]:853']
+}
 function withDetails(row) {
   const { domain, type, rcode, time } = row
   const cacheHit = row.latencyMs < 2 && rcode === 'NOERROR'
@@ -81,7 +85,7 @@ function withDetails(row) {
   const supplied = time % 2 === 0
   const details = {
     clientIp: demoIP(row),
-    upstreams: cacheHit ? [] : time%2 ? ['dns.example.net:443（192.0.2.53:443）'] : ['192.0.2.53:53','[2001:db8::53]:853'],
+    upstreams: demoUpstreams(row),
     incomingEcs: supplied ? (ipv6 ? '2001:db8:21:abcd::/64' : '192.0.2.0/25') : '',
     upstreamEcs: cacheHit || time % 5 === 0 ? '' : (ipv6 ? '2001:db8:21:ab00::/56' : '198.51.100.0/24'),
     forwarded: !cacheHit, cacheHit,
@@ -106,9 +110,10 @@ function query(params, logs, clientIPs = false, plainIPs = false) {
   const cutoff=Math.max(from,logs?logsSince:statsSince, now()-day*(logs?settings.logDays:settings.statsDays))
   const all=events.filter(e=>e.time>=cutoff && e.time<to && !(logs?e.skipLog:false))
   const scoped=server?all.filter(e=>e.serverId===server):all
-  const rows=scoped.filter(e=>
+  const matches=e=>
     (!user || e.userId===user) && (!type || type===e.type) && (!code || code===e.rcode) &&
-    (!domain || (domain.startsWith('=') ? e.domain===domain.slice(1) : e.domain.includes(domain))))
+    (!domain || (domain.startsWith('=') ? e.domain===domain.slice(1) : e.domain.includes(domain)))
+  const rows=scoped.filter(matches)
   if(plainIPs) {
     const byIP = new Map()
     for(const row of rows) {
@@ -140,6 +145,19 @@ function query(params, logs, clientIPs = false, plainIPs = false) {
     const i=Number(params.get('cursor'))||0
     return {items:rows.slice(i,i+50).map(withDetails), nextCursor:i+50<rows.length?String(i+50):'', storage}
   }
+  const byUpstream = new Map()
+  const logCutoff = Math.max(from, logsSince, now()-day*settings.logDays)
+  for (const e of events) {
+    if (e.time < logCutoff || e.time >= to || e.skipLog || (server && e.serverId !== server) ||
+        !matches(e)) continue
+    for (const name of demoUpstreams(e)) {
+      if (!byUpstream.has(name)) byUpstream.set(name, {name, count:0, success:0, failed:0, avgMs:0})
+      const u = byUpstream.get(name)
+      u.count++
+      if (e.rcode === 'SERVFAIL') u.failed++
+      else u.avgMs += (e.latencyMs - u.avgMs) / ++u.success
+    }
+  }
   const len=to-from
   const step=len<=7200?60:len<=day?600:len<=7*day?3600:len<=31*day?21600:Math.ceil(len/(180*day))*day
   const trend=Array.from({length:Math.ceil(len/step)},(_,i)=>({time:from+i*step,total:0,failed:0,rejected:0}))
@@ -163,6 +181,7 @@ function query(params, logs, clientIPs = false, plainIPs = false) {
   const authorized=scoped.filter(e=>e.userId)
   for(let i=0;i<authorized.length;i+=467){bin(authorized[i]).rejected++;rejected++}
   const result={
+    upstreams:[...byUpstream.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name)),
     trend,heatmap,rejected,liveQps:events.filter(e=>(!server||e.serverId===server) && e.time>now()-10).length/10,
     total:rows.length,active:Object.keys(groups.users).length,failed:groups.rcodes.SERVFAIL||0,
     avgMs:sum/(rows.length||1),malformed:Math.floor(rejected/11),

@@ -23,6 +23,7 @@ import (
 	"github.com/pmkol/mosdns-x/pkg/server"
 	D "github.com/pmkol/mosdns-x/pkg/server/dns_handler"
 	"github.com/pmkol/mosdns-x/pkg/upstream"
+	"github.com/pmkol/mosdns-x/pkg/upstream/attempt"
 	"github.com/pmkol/mosdns-x/pkg/utils"
 	"go.uber.org/zap"
 )
@@ -276,4 +277,27 @@ func TestOrdinaryConsoleListeners(t *testing.T) {
 		require.Equal(t, l.protocolName(), rows.Items[0].Protocol)
 		require.Equal(t, "127.0.0.1", rows.Items[0].Details.ClientIP)
 	}
+}
+
+func TestConsoleUpstreamScope(t *testing.T) {
+	panel, err := console.Open(t.TempDir(), "", console.Credentials{Password: "test-local-console"})
+	require.NoError(t, err)
+	defer panel.Close()
+	var replay *query_context.Context
+	entry, err := D.NewEntryHandler(D.EntryHandlerOpts{Entry: &ordinaryResolver{reply: func(q *query_context.Context, _ *dns.Msg) {
+		replay = q.CopyForReplay()
+		q.Q().Question[0].Name = "rewritten.test."
+		q.ReqMeta().ObserveUpstream(time.Now(), "dns:53", 10*time.Millisecond, attempt.Success)
+	}}})
+	require.NoError(t, err)
+	h := lifecycleHandler{m: &Mosdns{console: panel}, handler: entry, serverID: "lan", protocol: "UDP"}
+	meta := query_context.NewRequestMeta(netip.MustParseAddr("192.0.2.1"))
+	_, err = h.ServeDNS(t.Context(), new(dns.Msg).SetQuestion("original.test.", dns.TypeA), meta)
+	require.NoError(t, err)
+	require.Nil(t, meta.ObserveUpstream)
+	replay.ReqMeta().ObserveUpstream(time.Now(), "dns:53", time.Second, attempt.Failure)
+	s, err := panel.Stats().SummaryFor(t.Context(), time.Now().Add(-time.Minute), time.Time{}, dnsstats.Scope{ServerID: "lan", Domain: "=original.test"})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, s.Total)
+	require.Equal(t, []dnsstats.UpstreamRow{{Name: "dns:53", Count: 2, Success: 1, Failed: 1, AvgMs: 10}}, s.Upstreams)
 }

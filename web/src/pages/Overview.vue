@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { defineAsyncComponent, computed } from 'vue'
 import { ArrowRight, Activity, Clock3, UsersRound, Globe2, ShieldX, CircleGauge, Timer, TriangleAlert, ArrowUpRight, Zap, Plus } from '@lucide/vue'
+import UpstreamTable from '../components/UpstreamTable.vue'
+import Empty from '../components/Empty.vue'
+import { rankRows } from '../ranking'
 import RankList from '../components/RankList.vue'
-import { summary, users, showAddUser, scopeHasDoH, selectedServer, interval, setCustom, go, selectedUser, selectedDomain, userName, selectUser } from '../state'
+import { summary, settings, users, showAddUser, scopeHasDoH, selectedServer, interval, setCustom, go, selectedUser, selectedDomain, userName, selectUser } from '../state'
 import { bucketBounds, num, short, period, ms, percent, span } from '../format'
 const Trend = defineAsyncComponent(() => import('../components/Trend.vue'))
 const data = computed(() => summary.value!)
@@ -70,6 +73,18 @@ function inspect() {
       <RankList v-if="scopeHasDoH" kind="users" :rows="data.users" :total="data.total" :limit="5"/>
       <RankList kind="domains" :rows="data.domains" :total="data.total" :limit="5"/>
     </div>
+    <section class="panel">
+      <div class="split panel-title">
+        <div class="cluster">
+          <h2>最频繁的上游</h2>
+          <small v-if="settings">{{ settings.logEnabled ? '' : '已停止记录 · ' }}明细保留 {{ settings.logDays }} 天</small>
+        </div>
+        <a class="link" href="#ranking/upstreams" aria-label="查看全部上游">查看全部 <ArrowUpRight :size="15"/></a>
+      </div>
+      <UpstreamTable v-if="data.upstreams.length" :rows="rankRows(data.upstreams.slice(0, 5))"
+                     :total="data.upstreams.reduce((sum, row) => sum + row.count, 0)"/>
+      <Empty v-else title="当前时段暂无上游请求"/>
+    </section>
     <div class="grid more">
       <a class="panel row" href="#analysis"><span class="tile mint"><Activity/></span><div><small>{{ selectedServer ? '' : '全局' }}近 10 秒 QPS</small><h2>{{ num(data.liveQps ?? 0) }}</h2></div></a>
       <a class="panel row" href="#analysis"><span class="tile"><CircleGauge/></span><div><small>时段平均 QPS</small><h2>{{ speed }}</h2></div><ArrowUpRight class="push"/></a>

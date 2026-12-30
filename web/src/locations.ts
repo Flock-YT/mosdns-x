@@ -1,7 +1,7 @@
-import { shallowRef, watch } from 'vue'
+import { onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { api } from './api'
 
-// The server selects public clients from this page, never ECS or answer IPs.
+// Only public client IPs are looked up automatically. AnswerAddress handles explicit clicks.
 export function useLocations(addresses: () => string[] | undefined) {
   const locations = shallowRef<Record<string, string>>({})
   watch(addresses, async (values, _, cleanup) => {
@@ -18,4 +18,35 @@ export function useLocations(addresses: () => string[] | undefined) {
     }
   }, { immediate: true })
   return locations
+}
+
+// Each answer has its own disclosure state. Only the server caches results,
+// so reopening a row also respects expiry and the public-address check.
+export function useAnswerLocation(ip: string) {
+  const pending = ref(false)
+  const label = ref('')
+  const unavailable = ref(false)
+  let controller: AbortController | undefined
+  onScopeDispose(() => controller?.abort())
+
+  async function toggle() {
+    if (pending.value) return
+    if (label.value) {
+      label.value = ''
+      return
+    }
+    pending.value = true
+    unavailable.value = false
+    controller = new AbortController()
+    try {
+      const result = await api<Record<string, string>>('ip-locations', 'POST', { ips: [ip] }, controller.signal)
+      if (!controller.signal.aborted) label.value = result[ip] || ''
+    } catch {
+      // A failed lookup leaves the DNS answer visible and can be retried.
+    } finally {
+      unavailable.value = !label.value
+      pending.value = false
+    }
+  }
+  return { pending, label, unavailable, toggle }
 }

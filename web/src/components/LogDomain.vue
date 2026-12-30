@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
 import { CircleHelp, CornerDownRight } from '@lucide/vue'
+import AnswerAddress from './AnswerAddress.vue'
 import type { LogItem } from '../api'
 import { groupAnswers, logEcsRows, logUpstreams } from '../logAnswers'
 
@@ -12,11 +13,17 @@ const anchor = ref<HTMLElement>()
 const tip = ref<HTMLElement>()
 const open = ref(false)
 function close() { open.value = false }
+function focusOut(e: FocusEvent) {
+  // Safari may send a null relatedTarget when clicking a button inside the panel.
+  if (e.relatedTarget && !anchor.value?.contains(e.relatedTarget as Node)) close()
+}
 function outside(e: Event) {
   if (!anchor.value?.contains(e.target as Node)) close()
 }
 function escape(e: KeyboardEvent) {
-  if (e.key === 'Escape') close()
+  if (e.key !== 'Escape') return
+  if (tip.value?.contains(document.activeElement)) anchor.value?.querySelector('button')?.focus({ preventScroll: true })
+  close()
 }
 watch(open, (visible, _, cleanup) => {
   if (!visible || !anchor.value || !tip.value) return
@@ -51,14 +58,14 @@ watch(open, (visible, _, cleanup) => {
 
 <template>
   <div class="domain">
-    <div class="anchor" ref="anchor" @pointerenter="e => { if (e.pointerType === 'mouse') open = true }"
+    <div class="anchor" ref="anchor" @focusout="focusOut" @pointerenter="e => { if (e.pointerType === 'mouse') open = true }"
          @pointerleave="e => { if (e.pointerType === 'mouse') close() }">
-      <button class="link wrap" :aria-label="'分析域名 ' + row.domain" :aria-describedby="open ? id : undefined"
-              @focus="open = true" @blur="close" @click="$emit('inspect')">{{ row.domain }}</button>
+      <button class="link wrap" :aria-label="'分析域名 ' + row.domain" :aria-expanded="open" :aria-controls="open ? id : undefined"
+              @focus="open = true" @click="$emit('inspect')">{{ row.domain }}</button>
       <button class="info" aria-label="解析详情" :aria-expanded="open" :aria-controls="open ? id : undefined"
               @click="open = !open"><CircleHelp :size="17" /></button>
       <span v-if="row.details?.cacheHit" class="tag">缓存命中</span>
-      <div v-if="open" :id="id" ref="tip" class="tip" role="tooltip">
+      <div v-if="open" :id="id" ref="tip" class="tip" role="group" aria-label="解析详情">
         <div class="split">
           <b>解析详情</b>
           <span v-if="row.details" class="tag" :class="{miss:!row.details.cacheHit}">{{ row.details.cacheHit ? '缓存命中' : '缓存未命中' }}</span>
@@ -84,14 +91,20 @@ watch(open, (visible, _, cleanup) => {
           <section v-if="records.addresses.length">
             <b>返回地址</b>
             <div class="record" v-for="(answer, i) of records.addresses" :key="i">
-              <span>{{ answer.type }}</span><code>{{ answer.value }}</code><small>TTL {{ answer.ttl }} s</small>
+              <span>{{ answer.type }}</span>
+              <AnswerAddress :key="answer.value" :ip="answer.value"/>
+              <small>TTL {{ answer.ttl }} s</small>
             </div>
           </section>
           <section v-if="records.other.length">
             <b>应答记录</b>
             <div class="record" v-for="(answer, i) of records.other" :key="i">
               <span>{{ answer.type }}</span>
-              <code><small>{{ answer.name }}</small><br>{{ answer.value }}</code><small>TTL {{ answer.ttl }} s</small>
+              <div v-if="answer.type === 'A' || answer.type === 'AAAA'">
+                <small>{{ answer.name }}</small>
+                <AnswerAddress :key="answer.value" :ip="answer.value"/>
+              </div>
+              <code v-else><small>{{ answer.name }}</small><br>{{ answer.value }}</code><small>TTL {{ answer.ttl }} s</small>
             </div>
           </section>
           <section v-if="!row.details.answers?.length"><small>{{ row.rcode }} · 无应答记录</small></section>
@@ -124,7 +137,7 @@ watch(open, (visible, _, cleanup) => {
   .ecs code + span {margin-top:6px}
 }
 section {display:grid;gap:6px;border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
-.record {display:grid;grid-template-columns:auto 1fr auto;align-items:baseline;gap:8px}
+.record {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;gap:8px}
 .record > :first-child {color:var(--blue);font-size:12px;font-weight:600}
 .record .lucide {align-self:center}
 .record > small {white-space:nowrap}

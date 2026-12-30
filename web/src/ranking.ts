@@ -1,14 +1,14 @@
-import type { Row } from './api'
+import type { Row, UpstreamRow } from './api'
 
 export type RankedRow = Row & { rank: number; label: string }
 export const rowsPerPage = 6
 
 // Keep the original rank and denominator when searching within a leaderboard.
-export function rankRows(rows: Row[], label: (key: string) => string) {
+export function rankRows<T extends Row>(rows: T[], label: (key: string) => string = key => key) {
   return rows.map((row, index) => ({ ...row, rank: index + 1, label: label(row.name) }))
 }
 
-export function rankPage(rows: RankedRow[], query: string, page: number, size = rowsPerPage) {
+export function rankPage<T extends RankedRow>(rows: T[], query: string, page: number, size = rowsPerPage) {
   const term = query.trim().toLowerCase()
   const matches = term ? rows.filter(row => row.label.toLowerCase().includes(term)) : rows
   const pages = Math.max(1, Math.ceil(matches.length / size))
@@ -22,4 +22,12 @@ export function distribution(rows: RankedRow[], total: number) {
   const top = rows.slice(0, 3)
   const sum = top.reduce((n, row) => n + row.count, 0)
   return { top, sum, rest: Math.max(0, total - sum) }
+}
+
+// Canceled requests contribute to count but have no known outcome.
+export function failureRate({ success, failed }: UpstreamRow) {
+  const completed = success + failed
+  if (!completed) return '—'
+  const rate = 100 * failed / completed
+  return failed && rate < 0.01 ? '< 0.01%' : rate.toFixed(2) + '%'
 }

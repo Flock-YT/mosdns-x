@@ -28,6 +28,7 @@ import (
 	"github.com/quic-go/quic-go"
 
 	"github.com/pmkol/mosdns-x/pkg/dnsutils"
+	"github.com/pmkol/mosdns-x/pkg/upstream/attempt"
 )
 
 var _ error = (*closedConnError)(nil)
@@ -153,11 +154,15 @@ func (h *Upstream) ExchangeContext(ctx context.Context, q *dns.Msg) (*dns.Msg, e
 	send := *q
 	send.Id = 0
 	var err error
-	for range 3 {
+	for i := range 3 {
+		previous := err
 		var conn *Conn
 		conn, err = h.offer(ctx)
 		if err != nil {
 			return nil, err
+		}
+		if i > 0 {
+			attempt.Retry(ctx, nil, previous)
 		}
 		var resp *dns.Msg
 		resp, err = exchangeMsg(ctx, conn, &send)
@@ -175,6 +180,7 @@ func exchangeMsg(ctx context.Context, conn *Conn, q *dns.Msg) (*dns.Msg, error) 
 		case <-conn.closed:
 			return nil, &closedConnError{}
 		case <-conn.handshaked:
+			attempt.Retry(ctx, nil, err)
 			return exchange(ctx, conn, q)
 		}
 	}

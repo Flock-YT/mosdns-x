@@ -209,6 +209,10 @@ test('server selection scopes cross-page queries and clears an unsupported user'
     assert.match(userName('missing'), /已删除/)
     go('ranking')
     assert.equal(rankingKind.value, 'domains')
+    go('ranking/upstreams')
+    assert.equal(page.value, 'ranking')
+    assert.equal(rankingKind.value, 'upstreams')
+    assert.equal(queryString().get('serverId'), 'lan')
     selectedServer.value = ''
     session.value = { ...session.value, publicURL:'', servers:servers.value.filter(s=>!s.hasDoH) }
     assert.equal(hasDoH.value, false)
@@ -408,4 +412,44 @@ test('location batches skip empty pages, deduplicate and ignore late or failed r
   requests[2].reject(new TypeError('offline'))
   await new Promise(setImmediate)
   assert.deepEqual(labels.value, {})
+})
+
+test('answer lookups are per click, retryable and canceled on close', async t => {
+  const { useAnswerLocation } = await loadDashboard('../src/locations.ts')
+  const requests = []
+  t.mock.method(globalThis, 'fetch', (path, options) => {
+    const pending = Promise.withResolvers()
+    requests.push({path, ...options, ...pending})
+    return pending.promise
+  })
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const ip = '14.152.80.98'
+  const a = scope.run(() => useAnswerLocation(ip))
+  const b = scope.run(() => useAnswerLocation('2606:4700::1111'))
+  assert.equal(requests.length, 0)
+  const first = a.toggle()
+  await a.toggle()
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].path, '/api/v1/ip-locations')
+  assert.equal(requests[0].method, 'POST')
+  assert.deepEqual(JSON.parse(requests[0].body), {ips:[ip]})
+  requests[0].resolve(Response.json({[ip]:'🇨🇳-Guangdong-Guangzhou-Example'}))
+  await first
+  assert.equal(a.label.value, '🇨🇳-Guangdong-Guangzhou-Example')
+  assert.equal(b.label.value, '')
+  await a.toggle()
+  assert.equal(a.label.value, '')
+  assert.equal(requests.length, 1)
+  const lookup = b.toggle()
+  assert.deepEqual(JSON.parse(requests[1].body), {ips:['2606:4700::1111']})
+  requests[1].resolve(Response.json({}))
+  await lookup
+  assert.ok(b.unavailable.value)
+  const retry = b.toggle()
+  scope.stop()
+  assert.ok(requests[2].signal.aborted)
+  requests[2].resolve(Response.json({'2606:4700::1111':'late result'}))
+  await retry
+  assert.equal(b.label.value, '')
 })
