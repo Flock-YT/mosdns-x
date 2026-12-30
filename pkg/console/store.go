@@ -80,6 +80,7 @@ type Listener struct {
 	Network      string `json:"network"`
 	Addr         string `json:"addr"`
 	ReverseProxy bool   `json:"reverseProxy,omitempty"`
+	PanelMode    string `json:"panelMode,omitempty"`
 }
 
 type Console struct {

@@ -26,16 +26,19 @@ import (
 	"github.com/pmkol/mosdns-x/pkg/utils"
 )
 
-// ConsoleConfig opts every DNS listener into per-request authorization.
+// ConsoleConfig configures the management site and per-request DoH authorization.
 type ConsoleConfig struct {
-	Username         string               `yaml:"username"`
-	Password         string               `yaml:"password"`
-	PasswordHash     string               `yaml:"password_hash"`
-	Listen           string               `yaml:"listen"`
-	UnixDomainSocket bool                 `yaml:"uds"`
-	ReverseProxy     *reverseproxy.Config `yaml:"reverse_proxy"`
-	PublicURL        string               `yaml:"public_url"`
-	DataDir          string               `yaml:"data_dir"`
+	Cert              string               `yaml:"cert"`
+	Key               string               `yaml:"key"`
+	AllowInsecureHTTP bool                 `yaml:"allow_insecure_http"`
+	Username          string               `yaml:"username"`
+	Password          string               `yaml:"password"`
+	PasswordHash      string               `yaml:"password_hash"`
+	Listen            string               `yaml:"listen"`
+	UnixDomainSocket  bool                 `yaml:"uds"`
+	ReverseProxy      *reverseproxy.Config `yaml:"reverse_proxy"`
+	PublicURL         string               `yaml:"public_url"`
+	DataDir           string               `yaml:"data_dir"`
 }
 
 type Config struct {

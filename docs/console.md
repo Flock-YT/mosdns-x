@@ -19,7 +19,7 @@
 
    如需使用明文，将 `password_hash` 换成 `password` 并填写原始密码。两项只能保留一项。密码必须是 12 至 256 字节的 UTF-8 单行文本，不能全为空白。请为 YAML 字符串加引号，尤其是纯数字密码。
 
-3. 运行 `./mosdns start -c config.yaml`。首次启动自动在空数据目录创建数据库。在服务器本机打开 [管理控制台](http://127.0.0.1:9090/)，输入账号和原始密码。省略 `username` 时使用 `root`，上例仅接受 `admin`。远程使用时可以通过 SSH 本地端口转发访问，或按下文配置 HTTPS 反向代理。
+3. 运行 `./mosdns start -c config.yaml`。首次启动自动在空数据目录创建数据库。在服务器本机打开 [管理控制台](http://127.0.0.1:9090/)，输入账号和原始密码。省略 `username` 时使用 `root`，上例仅接受 `admin`。其他访问方式见[面板直连](#panel-direct)、[SSH 隧道](deployment.md#remote)和[可信反向代理](#proxy)。
 4. 选择「添加用户」，输入用户名。建议将 Token 留空，系统会生成 43 位随机值。自定义 Token 时只填写链接的最后一段，长度为 8 到 128 位，可使用英文字母、数字、短横线和下划线，区分大小写。请勿使用姓名等容易猜到的值，也不要复用已泄露的 Token。
 5. 选择「保存」即可完成配置，无需等待设备查询。复制形如 `https://dns.example.com:8443/dns-query/<Token>` 的完整链接，填入该用户每台设备的加密 DNS 设置。设备需支持自定义 DoH 路径。
 
@@ -83,7 +83,7 @@ servers:
 
 ## 面板和 DNS 端口
 
-登录后可在「系统设置」的「服务监听」查看以下配置。代理入口会标注「HTTP 回源」和实际监听地址。修改配置文件后重启服务生效。
+登录后可在「系统设置」的「服务监听」查看以下配置。Web 面板显示访问方式和监听地址，DNS 代理入口标注「HTTP 回源」。修改配置文件后重启服务生效。
 
 | 用途 | 示例 | 配置项 |
 | --- | --- | --- |
@@ -127,7 +127,9 @@ servers:
 | `console.password` | 明文密码。与 `password_hash` 二选一，没有默认密码。 |
 | `console.password_hash` | Argon2id 哈希。建议使用 `mosdns hash-password` 生成，参数为 `m=32768,t=2,p=1`。 |
 | `console.public_url` | 有 DoH 或 DoH3 时必填的外部 HTTPS 基础地址，包含实际对外端口，不含用户凭证、查询参数或片段。省略路径时使用 `/dns-query`。 |
-| `console.listen` | 默认 `127.0.0.1:9090`。未配置 `console.reverse_proxy` 时只接受回环 IP 与端口。原生 Unix 套接字使用绝对路径并设置 `console.uds: true`。 |
+| `console.listen` | 默认 `127.0.0.1:9090`，仅允许回环地址。其他方式见[面板直连](#panel-direct)和[可信反代](#proxy)。Unix 套接字仅用于反代，需设置绝对路径和 `console.uds: true`。 |
+| `console.cert`、`console.key` | 可选。分别填写面板 HTTPS 的 PEM 证书链和私钥文件路径，两项须同时填写。 |
+| `console.allow_insecure_http` | 布尔值，默认 `false`。设为 `true` 可显式开启局域网 HTTP 访问。 |
 | `console.data_dir` | 默认在主配置文件旁创建 `console-data`。相对目录以主配置文件所在目录为基准。证书与 include 等既有相对路径仍按服务工作目录解析。 |
 | `servers[].name` | 可选的面板显示名称，缺省时使用 `exec`。 |
 | `servers[].listeners[]` | 普通 DNS 支持 UDP、TCP、DoT 和 DoQ。DoT、DoQ 要求证书与私钥。DoH 直连使用 `doh`、`https`、`doh3` 或 `h3`，每个监听都需要 `cert` 和 `key`。HTTP 回源使用 `http` 和独立的 `reverse_proxy`。如填写 `url_path`，须与基础地址的路径相符。 |
@@ -145,6 +147,42 @@ servers:
 修改或忘记密码时，更新主配置文件中的密码或哈希并重启。会话最长 12 小时，重启后需重新登录。旧命令 `admin-password` 已停用。`mosdns hash-password` 只输出哈希，不修改配置或数据库。自动部署可使用 `mosdns hash-password --password-stdin` 从受保护的标准输入读取一行密码。
 
 请限制配置文件、配置转换输出和备份的读取权限。转换含管理员凭据的配置时，程序以 `0600` 创建输出文件。用其他身份运行服务时，请确认该身份有权读取配置。不要将真实密码或哈希放入命令行参数、日志或版本库。启用控制台时，如密码缺失、两项同时设置或哈希格式不受支持，服务将在打开数据库前报错。
+
+<a id="panel-direct"></a>
+## 面板直连
+
+**局域网 HTTP 和原生 HTTPS 需要当前源码构建的版本。v1.2.4 及更早版本不识别新增字段。** 默认配置仍使用本机 HTTP。以下示例只替换主配置 `console` 中的监听字段，保留管理员凭据、数据目录和原有 DNS 设置。每次只选一种方式，切换时移除旧的 `reverse_proxy`、`uds` 或直连专用字段，重启并重新登录。
+
+### 局域网 HTTP
+
+在路由器的可信管理网中，填写设备实际持有的内网 IP。
+
+```yaml
+console:
+  listen: "192.168.1.1:9090"
+  allow_insecure_http: true
+```
+
+从管理网打开 `http://192.168.1.1:9090`。请直接用监听 IP 和端口访问，域名别名、不同端口及伪造的代理头无法用于更改访问来源。监听地址和连接对端只允许 IPv4 私网、IPv6 ULA 或回环地址。IPv6 示例为 `"[fd12:3456::1]:9090"`。不允许通配地址或公网地址。
+
+**密码、会话和用户链接会以明文传输。** 使用防火墙限制到可信管理设备，禁止从 WAN 端口转发。经过 NAT 后程序只能看到直接对端的地址。共享网络或跨网管理请使用 HTTPS。浏览器若限制自动复制，可手动复制选中的链接。
+
+### 原生 HTTPS
+
+```yaml
+console:
+  listen: ":9443"
+  cert: ./admin-fullchain.pem
+  key: ./admin-privkey.pem
+```
+
+通过证书覆盖的域名访问，例如 `https://admin.example.com:9443`。支持 TLS 1.2 和 1.3、HTTP/1.1 和 HTTP/2。`:9443` 监听所有接口，请限制防火墙来源或改用指定 IP。证书路径相对于工作目录。证书可与 DoH 共用，也可独立配置。证书、私钥读取失败或不匹配时服务启动失败。更新文件后重启服务加载新证书。
+
+### 与 DNS 搭配
+
+面板 HTTPS 可搭配纯 UDP，局域网 HTTP 也可搭配原生 DoH 或 Caddy 转发的 DoH。无需修改 `servers`。仅当提供 DoH 时才必须设置 `console.public_url`，它始终指向 DNS 服务。改用[反向代理](#proxy)时，面板与 DNS 也可以分别选择是否交给代理管理证书。
+
+登录及 `GET /api/v1/session` 的 `listeners[]` 在面板条目中返回 `panelMode`。取值 `local`、`lan`、`https`、`proxy` 分别表示本机 HTTP、局域网 HTTP、原生 HTTPS 和代理回源。接口保留 `reverseProxy` 标志，不返回证书或私钥路径。
 
 <a id="proxy"></a>
 ## 可信反向代理
@@ -289,7 +327,7 @@ location / {
 
 1. 保留原始配置、镜像和数据快照。通过 HTTPS 登录管理站点，创建临时用户，分别验证 DoH GET 和 POST。需要 DoH3 时用支持 HTTP/3 的客户端另测，核对请求 IP 和接入协议。
 2. 检查未受信的来源、缺失 HTTPS 标记和无效 Token 均被拒绝。停用测试用户后，复用原连接的下一次查询也应返回 403。代理直接拦截的请求不会计入应用拒绝统计。
-3. 所有 DNS 监听都改用 HTTP 回源并验证通过后，移除 mosdns-x 的证书挂载及为续签设置的重启任务。确认代理更换证书后，原用户链接可继续解析且 mosdns-x 无需重启。
+3. 当面板和所有 DNS 监听均无需本地证书且已验证通过后，移除 mosdns-x 的证书挂载及为续签设置的重启任务。确认代理更换证书后，原用户链接可继续解析且 mosdns-x 无需重启。
 4. 回退时恢复匹配版本、挂载、mosdns-x 的 TLS 监听与代理的 HTTPS 回源配置。验证回源证书和域名，核对已撤销的 Token 仍然无效。
 
 ## 使用统计和隐私

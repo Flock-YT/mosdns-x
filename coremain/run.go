@@ -160,6 +160,20 @@ func loadConfig(filePath string) (*Config, string, error) {
 			}
 		}
 	}
+	// Weak decoding could turn a string or number into a plaintext opt-in.
+	// Check explicit nulls too, before AllSettings drops them.
+	if key := "console.allow_insecure_http"; v.InConfig(key) || slices.Contains(keys, key) {
+		if _, ok := v.Get(key).(bool); !ok {
+			return nil, "", fmt.Errorf("%s must be a boolean", key)
+		}
+	}
+	for _, key := range []string{"console.cert", "console.key"} {
+		if v.InConfig(key) || slices.Contains(keys, key) {
+			if value, ok := v.Get(key).(string); !ok || strings.TrimSpace(value) == "" {
+				return nil, "", fmt.Errorf("%s must be a non-empty string", key)
+			}
+		}
+	}
 	if err := checkProxyInput(v); err != nil {
 		return nil, "", err
 	}

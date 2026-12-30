@@ -3,6 +3,7 @@ package coremain
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -52,10 +53,31 @@ func (l *ServerListenerConfig) consoleNetwork() string {
 }
 
 func (c *ConsoleConfig) panelPort(sockets socketPaths) (uint16, error) {
+	if (c.Cert == "") != (c.Key == "") {
+		return 0, errors.New("console.cert and console.key must be set together")
+	}
+	if c.Cert != "" || c.AllowInsecureHTTP {
+		if c.ReverseProxy != nil || c.UnixDomainSocket || (c.Cert != "" && c.AllowInsecureHTTP) {
+			return 0, errors.New("console: choose only one of cert/key, allow_insecure_http or reverse_proxy (uds requires reverse_proxy)")
+		}
+		addr := c.Listen
+		if strings.HasPrefix(addr, ":") {
+			addr = "0.0.0.0" + addr
+		}
+		ap, err := netip.ParseAddrPort(addr)
+		if err != nil || ap.Port() == 0 || ap.Addr().Zone() != "" {
+			return 0, errors.New("console.listen requires an IP and fixed port")
+		}
+		ip := ap.Addr().Unmap()
+		if c.AllowInsecureHTTP && !ip.IsPrivate() && !ip.IsLoopback() {
+			return 0, errors.New("console.listen requires a specific private or loopback IP for allow_insecure_http")
+		}
+		return ap.Port(), nil
+	}
 	if c.ReverseProxy == nil {
 		port := loopbackPort(c.Listen)
 		if c.UnixDomainSocket || port == 0 {
-			return 0, errors.New("console.listen must be a loopback IP and port")
+			return 0, errors.New("console.listen must be a loopback IP and port unless using cert/key, allow_insecure_http or reverse_proxy")
 		}
 		return port, nil
 	}
@@ -263,7 +285,26 @@ func (m *Mosdns) openConsole(cfg *ConsoleConfig, servers []ServerConfig, catalog
 	if cfg.UnixDomainSocket {
 		network = "unix"
 	}
-	listeners := []console.Listener{{Service: "panel", Network: network, Addr: cfg.Listen, ReverseProxy: cfg.ReverseProxy != nil}}
+	mode := "local"
+	var tlsConfig *tls.Config
+	switch {
+	case cfg.Cert != "":
+		// Fail before opening any socket. ServeTLS uses this validated pair.
+		pair, err := tls.LoadX509KeyPair(cfg.Cert, cfg.Key)
+		if err != nil {
+			return fmt.Errorf("load console.cert and console.key: %w", err)
+		}
+		tlsConfig = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+		mode = "https"
+	case cfg.AllowInsecureHTTP:
+		mode = "lan"
+	case cfg.ReverseProxy != nil:
+		mode = "proxy"
+	}
+	listeners := []console.Listener{{
+		Service: "panel", Network: network, Addr: cfg.Listen,
+		ReverseProxy: cfg.ReverseProxy != nil, PanelMode: mode,
+	}}
 	for i, s := range servers {
 		for _, l := range s.Listeners {
 			listeners = append(listeners, console.Listener{
@@ -294,20 +335,27 @@ func (m *Mosdns) openConsole(cfg *ConsoleConfig, servers []ServerConfig, catalog
 	var handler http.Handler = mux
 	if cfg.ReverseProxy != nil {
 		handler = cfg.ReverseProxy.WrapPanel(mux)
+	} else if cfg.AllowInsecureHTTP {
+		handler = console.WrapLAN(listener.Addr().(*net.TCPAddr).AddrPort(), mux)
 	}
 	srv := &http.Server{
 		Handler:           handler,
+		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
-	m.logger.Info("starting web console", zap.String("addr", cfg.Listen))
+	serve := srv.Serve
+	if tlsConfig != nil {
+		serve = func(l net.Listener) error { return srv.ServeTLS(l, "", "") }
+	}
+	m.logger.Info("starting web console", zap.String("addr", cfg.Listen), zap.String("mode", mode))
 	m.sc.Attach(func(done func(), stop <-chan struct{}) {
 		defer done()
 		errs := make(chan error, 1)
-		go func() { errs <- srv.Serve(listener) }()
+		go func() { errs <- serve(listener) }()
 		select {
 		case err := <-errs:
 			m.sc.SendCloseSignal(fmt.Errorf("web console: %w", err))

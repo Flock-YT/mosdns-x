@@ -275,7 +275,7 @@ func TestConsoleDoH(t *testing.T) {
 	require.True(t, session.Servers[0].HasDoH)
 	require.NotEmpty(t, session.Servers[0].ID)
 	require.Equal(t, []console.Listener{
-		{Service: "panel", Network: "tcp", Addr: admin},
+		{Service: "panel", Network: "tcp", Addr: admin, PanelMode: "local"},
 		{Service: "dns", Network: "tcp", Addr: addr, Protocol: "DoH", ServerID: session.Servers[0].ID},
 		{Service: "dns", Network: "udp", Addr: addr, Protocol: "DoH3", ServerID: session.Servers[0].ID},
 	}, session.Listeners)

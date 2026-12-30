@@ -1,7 +1,7 @@
 import { ref, shallowRef } from 'vue'
 
 export type Server = { serverId: string; name: string; hasDoH: boolean }
-export type Listener = { serverId?: string; protocol?: string; service: 'panel' | 'dns'; network: string; addr: string; reverseProxy?: boolean }
+export type Listener = { serverId?: string; protocol?: string; service: 'panel' | 'dns'; panelMode?: 'local' | 'lan' | 'https' | 'proxy'; network: string; addr: string; reverseProxy?: boolean }
 export type Session = { csrf: string; publicURL: string; listeners: Listener[]; servers: Server[] }
 export type User = { id: string; name: string; enabled: boolean; createdAt: number; lastSeen: number }
 export type Credential = { user: User; url: string }

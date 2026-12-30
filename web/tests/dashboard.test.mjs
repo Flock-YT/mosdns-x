@@ -10,11 +10,16 @@ test('listener labels distinguish HTTP proxy backends from direct DoH listeners 
   for (const network of ['tcp', 'unix']) {
     const panel = { service: 'panel', network }
     const dns = { service: 'dns', network }
-    assert.equal(listenerLabel(panel), 'Web 面板')
-    assert.equal(listenerLabel({ ...panel, reverseProxy: true }), 'Web 面板（HTTP 回源）')
+    assert.equal(listenerLabel(panel), 'Web 面板（HTTP · 仅本机）')
+    assert.equal(listenerLabel({ ...panel, panelMode: 'proxy' }), 'Web 面板（HTTP · 反向代理）')
+    assert.equal(listenerLabel({ ...panel, reverseProxy: true }), 'Web 面板（HTTP · 反向代理）')
     assert.equal(listenerLabel(dns), 'DNS 查询（DoH2）')
     assert.equal(listenerLabel({ ...dns, reverseProxy: true }), 'DNS 查询（HTTP 回源）')
   }
+  const direct = { service: 'panel', network: 'tcp' }
+  assert.equal(listenerLabel({ ...direct, panelMode: 'local' }), 'Web 面板（HTTP · 仅本机）')
+  assert.equal(listenerLabel({ ...direct, panelMode: 'lan' }), 'Web 面板（HTTP · 局域网直连）')
+  assert.equal(listenerLabel({ ...direct, panelMode: 'https' }), 'Web 面板（HTTPS · 原生证书）')
   for (const network of ['udp', 'unixgram']) {
     assert.equal(listenerLabel({ service: 'dns', network }), 'DNS 查询（DoH3）')
   }

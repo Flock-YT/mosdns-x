@@ -2,6 +2,7 @@ package console
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -130,9 +131,34 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.router.ServeHTTP(w, r)
 }
 
+type lanOriginKey struct{}
+
+// WrapLAN protects both the static site and API. Only the socket peer and
+// bound IP are authoritative, including for requests from a local process.
+func WrapLAN(bound netip.AddrPort, next http.Handler) http.Handler {
+	ip := bound.Addr().Unmap()
+	explicit := netip.AddrPortFrom(ip, bound.Port()).String()
+	host := strings.TrimSuffix(explicit, ":80")
+	origin := "http://" + host
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peer, err := netip.ParseAddrPort(r.RemoteAddr)
+		src := peer.Addr().Unmap()
+		if err != nil || (!src.IsPrivate() && !src.IsLoopback()) ||
+			(r.Host != host && r.Host != explicit) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		ctx := context.WithValue(r.Context(), lanOriginKey{}, origin)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 // Explicit proxy listeners have already checked the peer and scheme for the
 // whole site. The original local-only listener keeps its loopback behavior.
 func requestOrigin(r *http.Request) string {
+	if origin, ok := r.Context().Value(lanOriginKey{}).(string); ok {
+		return origin
+	}
 	host := r.Host
 	if name, _, err := net.SplitHostPort(host); err == nil {
 		host = name

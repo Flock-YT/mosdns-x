@@ -9,6 +9,13 @@ console:
   # 使用明文时，将 password_hash 改为 password，填写 12 至 256 字节的密码。
   password_hash: ''
   listen: 127.0.0.1:9090  # 仅 Web 面板和管理 API，须与 DNS 端口分开
+  # 以下两种面板直连配置需要当前源码构建的版本，v1.2.4 请保留注释。
+  # 局域网 HTTP：将 listen 改为实际内网 IP 和端口，仅在可信网络启用下一行。
+  # allow_insecure_http: true
+  # 原生 HTTPS：将 listen 改为 ":9443"，启用以下两行并替换路径。
+  # cert: ./admin-fullchain.pem
+  # key: ./admin-privkey.pem
+  # 两种直连配置与 console.reverse_proxy 三选一。DNS 监听单独设置。
   public_url: https://dns.example.com:8443/dns-query  # 所有服务均无 DoH 时可省略
   data_dir: ./console-data
 

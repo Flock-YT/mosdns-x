@@ -16,7 +16,7 @@
 
 ## 二进制常驻运行
 
-先按照 [README](../README.md#快速部署) 在前台验证。以下示例使用直连模式，程序按工作目录解析证书和私钥，`console.data_dir` 相对于主配置文件解析。新建专用的低权限用户，让它可以读取证书、私钥和配置，仅对数据目录授予写权限。配置文件包含管理员凭据，请限制读取权限。让代理管理证书时，参见[可信反向代理](console.md#proxy)，无需给 mosdns-x 读取证书和私钥的权限。
+先按照 [README](../README.md#快速部署) 在前台验证。以下示例使用直连模式，程序按工作目录解析证书和私钥，`console.data_dir` 相对于主配置文件解析。新建专用的低权限用户，让它可以读取证书、私钥和配置，仅对数据目录授予写权限。配置文件包含管理员凭据，请限制读取权限。面板和 DNS 均由代理管理证书时，参见[可信反向代理](console.md#proxy)，无需给 mosdns-x 读取证书和私钥的权限。
 
 例如在使用 systemd 的 Linux 主机上，预先创建 `mosdns` 用户和组，将程序放入 `/usr/local/bin/mosdns`，配置和证书放入 `/etc/mosdns`，把 `console.data_dir` 改为 `/var/lib/mosdns`。以下管理命令按 root 身份执行。
 
@@ -55,6 +55,13 @@ systemctl status mosdns-x
 journalctl -u mosdns-x -n 50
 ```
 
+### Linux 与 OpenWrt 面板直连
+
+以下两种方式需使用包含[面板直连功能](console.md#panel-direct)的源码构建版本。修改前备份配置并保留 SSH 连接，验证新入口可登录后再移除旧的管理站点。保留 DNS 站点和监听配置。
+
+- **Linux / systemd**　按原生 HTTPS 示例配置 `console.cert`、`console.key` 和 `console.listen`。确保服务账号可读取证书及私钥，执行 `systemctl restart mosdns-x`，使用证书对应域名和面板端口登录。证书续签后同样需要重启。
+- **OpenWrt 原生二进制**　先确认路由器管理网 IP 和空闲 TCP 端口。使用仓库的启动脚本时，默认配置为 `/etc/mosdns/config.yaml`。将 `console.listen` 设为实际地址（如 `192.168.1.1:9090`），设置 `console.allow_insecure_http: true`。仅允许可信管理网访问。若脚本安装为 `/etc/init.d/mosdns`，执行 `/etc/init.d/mosdns restart` 后直接打开 `http://192.168.1.1:9090`。明文模式会暴露传输中的凭据，不要开放给访客网络或 WAN。
+
 <a id="docker"></a>
 ## Docker 与 Compose
 
@@ -74,6 +81,8 @@ printf 'MOSDNS_UID=%s\nMOSDNS_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 ```
 
 请替换示例证书路径。在 `runtime/config.yaml` 中将 `public_url` 改为实际地址，核对上游。管理端保持 `127.0.0.1:9090`，数据目录保持 `./console-data`。宿主机的 `runtime/` 只读挂载到 `/config`，其下的 `console-data/` 单独读写。使用文件日志或其他持久化插件时也要为它们指定可写路径。镜像默认时区为 UTC。
+
+**使用 Host 网络直连面板**时，按下一节选择本地构建。使用局域网 HTTP 时填宿主机实际私网 IP，不能填 `0.0.0.0`，无需映射端口。使用原生 HTTPS 时将证书和私钥放入 `runtime/` 并设置容器内路径，如 `/config/admin-fullchain.pem` 和 `/config/admin-privkey.pem`，确保容器用户可读。修改后重启容器。下方 v1.2.4 示例仅适用于旧配置。
 
 如需沿用 **v1.2.3** 镜像，请保留示例中 `name` 和第二个服务的注释，并填写 `console.public_url`。如需为服务命名或在控制台中接入普通 DNS，请使用支持[多服务统计](console.md#multi-server)的 v1.2.4 或更高版本。
 
@@ -168,7 +177,7 @@ volumes:
 <a id="remote"></a>
 ## 远程访问与验收
 
-从管理员电脑连接服务器，保持隧道打开。将 `user@server` 替换为实际目标。
+若保留默认的本机 HTTP 面板，从管理员电脑连接服务器，保持隧道打开。将 `user@server` 替换为实际目标。
 
 ```sh
 ssh -N -L 127.0.0.1:19090:127.0.0.1:9090 user@server

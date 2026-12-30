@@ -10,7 +10,7 @@ const servers = [
   {serverId:'lan',name:'内网服务',hasDoH:false},
 ]
 const listeners = [
-  {service:'panel', network:'tcp', addr:'127.0.0.1:9090'},
+  {service:'panel', panelMode:'local', network:'tcp', addr:'127.0.0.1:9090'},
   {service:'dns', serverId:'main',protocol:'DoH',network:'tcp', addr:':8443'},
   {service:'dns', serverId:'main',protocol:'DoH3',network:'udp', addr:':8443'},
   {service:'dns', serverId:'main',protocol:'UDP',network:'udp', addr:'127.0.0.1:5353'},

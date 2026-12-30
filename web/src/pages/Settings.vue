@@ -7,6 +7,7 @@ import { listenerLabel, size } from '../format'
 import DialogBox from '../components/DialogBox.vue'
 import ClearDataDialog, { clearLabels, type ClearTarget } from '../components/ClearDataDialog.vue'
 
+const lanHTTP = computed(() => session.value?.listeners.some(l => l.service === 'panel' && l.panelMode === 'lan'))
 const storage = computed(()=>summary.value?.storage)
 const draft = ref<Settings>({...settings.value!})
 const target = ref<ClearTarget>('logs')
@@ -122,6 +123,7 @@ async function submit(){
             <code>{{ session?.publicURL }}</code>
           </div>
         </div>
+        <div v-if="lanHTTP" class="notice warn"><CircleAlert/>局域网 HTTP 会明文传输密码和会话信息。请仅在可信网络中使用。</div>
         <small>面板和 DNS 查询分别监听。修改配置文件后重启服务生效。</small>
       </section>
       <section class="panel stack">

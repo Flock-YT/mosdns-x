@@ -1,7 +1,12 @@
 import type { Listener, Point, StorageHealth } from './api'
 
-export function listenerLabel({ service, network, reverseProxy, protocol }: Listener) {
-  if (service === 'panel') return reverseProxy ? 'Web 面板（HTTP 回源）' : 'Web 面板'
+export function listenerLabel({ service, network, reverseProxy, protocol, panelMode }: Listener) {
+  if (service === 'panel') {
+    if (panelMode === 'proxy' || reverseProxy) return 'Web 面板（HTTP · 反向代理）'
+    if (panelMode === 'https') return 'Web 面板（HTTPS · 原生证书）'
+    if (panelMode === 'lan') return 'Web 面板（HTTP · 局域网直连）'
+    return 'Web 面板（HTTP · 仅本机）'
+  }
   if (reverseProxy) return 'DNS 查询（HTTP 回源）'
   if (protocol) return 'DNS 查询（' + protocol + '）'
   return network === 'udp' || network === 'unixgram' ? 'DNS 查询（DoH3）' : 'DNS 查询（DoH2）'
