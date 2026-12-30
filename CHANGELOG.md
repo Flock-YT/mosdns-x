@@ -4,8 +4,11 @@
 
 ## 未发布
 
-- 管理面板支持[原生 HTTPS 和局域网 HTTP](docs/console.md#panel-direct)。通过 `console.cert`、`console.key` 加载证书，或在可信私网上显式启用 `console.allow_insecure_http`。默认仍只监听本机，现有反代、DNS 监听和用户凭证保持不变。
-- 「系统设置」显示面板访问方式。局域网 HTTP 明文传输管理凭据，请限制访问来源。回退至 v1.2.4 前须恢复旧版面板配置。
+## v1.2.5
+
+- 管理面板支持[原生 HTTPS 和局域网 HTTP](https://github.com/Flock-YT/mosdns-x/blob/v1.2.5/docs/console.md#panel-direct)。通过 `console.cert`、`console.key` 加载证书，或在可信私网上显式启用 `console.allow_insecure_http`。默认仍只监听本机，现有反代、DNS 监听和用户凭证保持不变。
+- 「系统设置」显示面板访问方式。局域网 HTTP 明文传输管理凭据，请限制访问来源。
+- 从 v1.2.4 升级无需迁移数据。升级前备份配置和数据目录，回退前恢复旧版面板配置。
 
 ## v1.2.4
 

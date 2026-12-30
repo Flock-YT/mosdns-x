@@ -57,7 +57,7 @@ journalctl -u mosdns-x -n 50
 
 ### Linux 与 OpenWrt 面板直连
 
-以下两种方式需使用包含[面板直连功能](console.md#panel-direct)的源码构建版本。修改前备份配置并保留 SSH 连接，验证新入口可登录后再移除旧的管理站点。保留 DNS 站点和监听配置。
+以下[面板直连方式](console.md#panel-direct)需要 v1.2.5 或更高版本。修改前备份配置并保留 SSH 连接，验证新入口可登录后再移除旧的管理站点。保留 DNS 站点和监听配置。
 
 - **Linux / systemd**　按原生 HTTPS 示例配置 `console.cert`、`console.key` 和 `console.listen`。确保服务账号可读取证书及私钥，执行 `systemctl restart mosdns-x`，使用证书对应域名和面板端口登录。证书续签后同样需要重启。
 - **OpenWrt 原生二进制**　先确认路由器管理网 IP 和空闲 TCP 端口。使用仓库的启动脚本时，默认配置为 `/etc/mosdns/config.yaml`。将 `console.listen` 设为实际地址（如 `192.168.1.1:9090`），设置 `console.allow_insecure_http: true`。仅允许可信管理网访问。若脚本安装为 `/etc/init.d/mosdns`，执行 `/etc/init.d/mosdns restart` 后直接打开 `http://192.168.1.1:9090`。明文模式会暴露传输中的凭据，不要开放给访客网络或 WAN。
@@ -82,7 +82,7 @@ printf 'MOSDNS_UID=%s\nMOSDNS_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 
 请替换示例证书路径。在 `runtime/config.yaml` 中将 `public_url` 改为实际地址，核对上游。管理端保持 `127.0.0.1:9090`，数据目录保持 `./console-data`。宿主机的 `runtime/` 只读挂载到 `/config`，其下的 `console-data/` 单独读写。使用文件日志或其他持久化插件时也要为它们指定可写路径。镜像默认时区为 UTC。
 
-**使用 Host 网络直连面板**时，按下一节选择本地构建。使用局域网 HTTP 时填宿主机实际私网 IP，不能填 `0.0.0.0`，无需映射端口。使用原生 HTTPS 时将证书和私钥放入 `runtime/` 并设置容器内路径，如 `/config/admin-fullchain.pem` 和 `/config/admin-privkey.pem`，确保容器用户可读。修改后重启容器。下方 v1.2.4 示例仅适用于旧配置。
+**使用 Host 网络直连面板**时，请使用 v1.2.5 或更高版本。使用局域网 HTTP 时填宿主机实际私网 IP，不能填 `0.0.0.0`，无需映射端口。使用原生 HTTPS 时将证书和私钥放入 `runtime/` 并设置容器内路径，如 `/config/admin-fullchain.pem` 和 `/config/admin-privkey.pem`，确保容器用户可读。修改后重启容器。
 
 如需沿用 **v1.2.3** 镜像，请保留示例中 `name` 和第二个服务的注释，并填写 `console.public_url`。如需为服务命名或在控制台中接入普通 DNS，请使用支持[多服务统计](console.md#multi-server)的 v1.2.4 或更高版本。
 
@@ -91,10 +91,10 @@ printf 'MOSDNS_UID=%s\nMOSDNS_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 **使用已发布的镜像**时，选择包含 `hash-password` 的版本。v1.1.0 及更早版本请使用对应的旧版配置和文档。可在 [Releases](https://github.com/Flock-YT/mosdns-x/releases) 确认目标版本。将以下一行加入 `.env`，按需替换版本号，然后执行 `docker compose pull mosdns`。
 
 ```dotenv
-MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.4
+MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.5
 ```
 
-[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.2.4`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
+[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.2.5`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
 
 `latest` 跟随最高正式版。候选版必须指定完整版本号。为便于回滚，建议固定版本。仓库更新不会自动替换运行中的容器，升级请按[备份、升级与回滚](#备份升级与回滚)操作。
 

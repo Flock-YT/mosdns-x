@@ -60,7 +60,7 @@ cd mosdns-x
 
 **使用 Web 控制台** 时，从使用相同管理库的旧版本升级可沿用用户、链接和设置。首次启用多服务统计时，查询明细、汇总和 IP 统计从零开始，旧文件保留在原目录。从 v1.1.0 及更早版本升级需[备份并准备空数据目录](docs/console.md#配置与升级)。
 
-**选择面板访问方式**时，默认可从本机打开 `http://127.0.0.1:9090`。使用当前源码构建的版本还可以[直接提供 HTTPS 或显式开启局域网 HTTP](docs/console.md#panel-direct)，无需部署代理。面板与 DNS 分别配置，v1.2.4 发布包尚不支持这两种新方式。
+**选择面板访问方式**时，默认可从本机打开 `http://127.0.0.1:9090`。从 v1.2.5 起，还可以[直接提供 HTTPS 或显式开启局域网 HTTP](docs/console.md#panel-direct)，无需部署代理。面板与 DNS 分别配置。
 
 **由 Caddy 或 Nginx 管理证书**时，参见[可信反向代理配置](docs/console.md#proxy)。代理对外提供 HTTPS，面板和 DNS 可分别通过回环地址、[Docker 私网](docs/deployment.md#proxy-docker)或 Unix 套接字接收 HTTP 请求。面板和 DNS 都使用 HTTP 回源时，mosdns-x 无需挂载证书和私钥，仍会逐次校验 Token。v1.2.3 不支持该模式。
 
@@ -83,25 +83,25 @@ cp docs/console.yaml private.yaml
 [Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 [GHCR](https://github.com/Flock-YT/mosdns-x/pkgs/container/mosdns-x) 提供相同的 Linux amd64、arm64 镜像。可直接下载正式版并检查版本。
 
 ```sh
-docker pull flockyt/mosdns-x:v1.2.4
-docker run --rm flockyt/mosdns-x:v1.2.4 version
+docker pull flockyt/mosdns-x:v1.2.5
+docker run --rm flockyt/mosdns-x:v1.2.5 version
 ```
 
-也可使用 `ghcr.io/flock-yt/mosdns-x:v1.2.4`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
+也可使用 `ghcr.io/flock-yt/mosdns-x:v1.2.5`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
 
 ### Linux Docker Compose
 
-在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.2.4 镜像。
+在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.2.5 镜像。
 
 ```sh
-export MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.4
+export MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.5
 docker compose pull mosdns
 docker compose run --rm --pull never mosdns hash-password
 # 将完整输出填入 runtime/config.yaml 的 console.password_hash
 docker compose up -d --no-build --pull never
 ```
 
-上面的 v1.2.4 示例只在回环地址监听管理端口。远程管理请使用 [SSH 隧道](docs/deployment.md#remote) 或 [HTTPS 反向代理](docs/console.md#proxy)。请勿将带凭证的请求路径写入公开日志。
+管理端口默认只监听回环地址。远程管理可使用[原生 HTTPS](docs/console.md#panel-direct)、[SSH 隧道](docs/deployment.md#remote) 或 [HTTPS 反向代理](docs/console.md#proxy)。请勿将带凭证的请求路径写入公开日志。
 
 ## 开发与发布
 
