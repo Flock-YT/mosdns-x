@@ -43,6 +43,34 @@ func TestConfiguredAdministrator(t *testing.T) {
 	}
 }
 
+func TestShortPasswordLogin(t *testing.T) {
+	const password = "short-test"
+	hash, err := HashPassword([]byte(password))
+	require.NoError(t, err)
+	for name, cfg := range map[string]Credentials{
+		"plaintext": {Password: password},
+		"hash":      {PasswordHash: hash},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := Open(t.TempDir(), testURL, cfg)
+			require.NoError(t, err)
+			defer c.Close()
+			b := browser{handler: c, origin: localOrigin}
+			b.send(t, "POST", "login", `{"username":"root","password":"short-fail"}`, 401)
+			login(t, c, password)
+		})
+	}
+}
+
+func TestPasswordValidation(t *testing.T) {
+	limit := strings.Repeat("é", 128) // 256 UTF-8 bytes
+	require.True(t, validPassword([]byte("a")))
+	require.True(t, validPassword([]byte(limit)))
+	for _, password := range []string{"", " \t ", "a\nb", "a\rb", "\xff", limit + "a"} {
+		require.False(t, validPassword([]byte(password)), "unexpectedly accepted %q", password)
+	}
+}
+
 func TestInvalidCredentialsDoNotInitializeStore(t *testing.T) {
 	hash, err := HashPassword([]byte(testPassword))
 	require.NoError(t, err)

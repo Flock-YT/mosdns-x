@@ -30,10 +30,10 @@ type passwordVerifier struct {
 	salt, digest       []byte
 }
 
-var errPassword = errors.New("管理员密码须为 12 到 256 字节的单行文本，不能仅包含空白字符")
+var errPassword = errors.New("管理员密码须为 1 到 256 字节的 UTF-8 单行文本，不能仅包含空白字符")
 
 func validPassword(password []byte) bool {
-	return len(password) >= 12 && len(password) <= 256 && utf8.Valid(password) &&
+	return len(password) <= 256 && utf8.Valid(password) &&
 		!bytes.ContainsAny(password, "\r\n") && len(bytes.TrimSpace(password)) != 0
 }
 

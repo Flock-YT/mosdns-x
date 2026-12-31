@@ -297,7 +297,7 @@ func TestStoreClosedOrDamaged(t *testing.T) {
 	_, err := Open(dir, testURL, Credentials{})
 	require.Error(t, err)
 	require.NoFileExists(t, path)
-	for _, value := range []string{"abc", strings.Repeat(" ", 16), strings.Repeat("x", 257)} {
+	for _, value := range []string{"first\nsecond", strings.Repeat(" ", 16), strings.Repeat("x", 257)} {
 		_, err := Open(dir, testURL, Credentials{Password: value})
 		require.Error(t, err)
 		require.NoFileExists(t, path)

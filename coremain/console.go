@@ -482,7 +482,7 @@ func readAdminPassword(stdin bool) ([]byte, error) {
 	if !term.IsTerminal(fd) {
 		return nil, errors.New("use a terminal or pass --password-stdin")
 	}
-	fmt.Fprint(os.Stderr, "New administrator password (12–256 bytes): ")
+	fmt.Fprint(os.Stderr, "New administrator password (1–256 bytes): ")
 	p, err := term.ReadPassword(fd)
 	fmt.Fprintln(os.Stderr)
 	if err != nil {

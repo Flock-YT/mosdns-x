@@ -9,7 +9,7 @@ log:
 console:
   username: root  # 可省略。改名后只接受新账号。
   # 运行 mosdns hash-password，把完整输出填入下面的引号中。
-  # 使用明文时，将 password_hash 改为 password，填写 12 至 256 字节的密码。
+  # 使用明文时，将 password_hash 改为 password，填写 1 至 256 字节的 UTF-8 单行密码，不能全为空白。
   password_hash: ''
   listen: 127.0.0.1:9090  # 仅 Web 面板和管理 API，须与 DNS 端口分开
   # 以下两种面板直连配置需要 v1.2.5 或更高版本，v1.2.4 请保留注释。
