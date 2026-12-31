@@ -18,10 +18,7 @@ const { pending, label, unavailable, toggle } = useAnswerLocation(props.ip)
       </button>
     </div>
     <small role="status" v-if="label || unavailable">
-      <template v-if="label">{{ label }} · <span v-if="customSource">自定义 API</span>
-        <a v-else href="https://www.ip2location.io" target="_blank" rel="noopener noreferrer">IP2Location.io</a>
-      </template>
-      <template v-else>暂无归属地，可点击重试</template>
+      {{ label || '暂无归属地，可点击重试' }}
     </small>
   </div>
 </template>

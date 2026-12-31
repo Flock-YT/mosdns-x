@@ -96,18 +96,18 @@ cp docs/console.yaml private.yaml
 [Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 [GHCR](https://github.com/Flock-YT/mosdns-x/pkgs/container/mosdns-x) 提供相同的 Linux amd64、arm64 镜像。可直接下载正式版并检查版本。
 
 ```sh
-docker pull flockyt/mosdns-x:v2026.12.31.2
-docker run --rm flockyt/mosdns-x:v2026.12.31.2 version
+docker pull flockyt/mosdns-x:v2027.01.01
+docker run --rm flockyt/mosdns-x:v2027.01.01 version
 ```
 
-也可使用 `ghcr.io/flock-yt/mosdns-x:v2026.12.31.2`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
+也可使用 `ghcr.io/flock-yt/mosdns-x:v2027.01.01`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
 
 ### Linux Docker Compose
 
-在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v2026.12.31.2 镜像。
+在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v2027.01.01 镜像。
 
 ```sh
-export MOSDNS_IMAGE=flockyt/mosdns-x:v2026.12.31.2
+export MOSDNS_IMAGE=flockyt/mosdns-x:v2027.01.01
 docker compose pull mosdns
 docker compose run --rm --pull never mosdns hash-password
 # 将完整输出填入 runtime/config.yaml 的 console.password_hash
