@@ -28,8 +28,14 @@ jobs:
       - name: Check release tag, ancestry and notes
         if: inputs.version != ''
         run: |
-          test "$GITHUB_REF" = "refs/tags/$VERSION"
           git merge-base --is-ancestor HEAD origin/main
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$GITHUB_REF" = refs/heads/main
+            python3 release_version.py --prepare "$VERSION"
+          else
+            test "$GITHUB_REF" = "refs/tags/$VERSION"
+            python3 release_version.py --pushed "$VERSION"
+          fi
           python3 release.py --version "$VERSION" --check
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:

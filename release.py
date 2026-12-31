@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
 """Build local archives or prepare a tagged GitHub release. Never push from here."""
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import zipfile
 
+from release_version import notes_for, today
+
 ROOT = Path(__file__).resolve().parent
-VERSION = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-rc\.[1-9][0-9]*)?")
 TARGETS = (
     "darwin-amd64", "darwin-arm64", "linux-amd64", "linux-amd64-v3",
     "linux-arm-5", "linux-arm-6", "linux-arm-7", "linux-arm64",
@@ -23,19 +22,6 @@ FILES = ("README.md", "LICENSE", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md
          "docs/console.md", "docs/console.yaml", "docs/deployment.md", "docs/release.md",
          "compose.yaml")
 CONSTANT = "github.com/pmkol/mosdns-x/constant"
-
-
-def notes_for(tag, text):
-    if not VERSION.fullmatch(tag):
-        raise ValueError("expected vX.Y.Z or vX.Y.Z-rc.N")
-    sections = re.split(r"^## (.+)$", text, flags=re.MULTILINE)
-    titles = sections[1::2]
-    if titles.count(tag) != 1:
-        raise ValueError(f"expected exactly one '## {tag}' in CHANGELOG.md")
-    body = sections[2::2][titles.index(tag)].strip()
-    if not any(line.startswith("- ") and line[2:].strip() for line in body.splitlines()):
-        raise ValueError("release notes require at least one change")
-    return body + "\n"
 
 
 def build(target, version, stamp, work, config, upx):
@@ -67,7 +53,7 @@ def build(target, version, stamp, work, config, upx):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", help="vX.Y.Z or vX.Y.Z-rc.N, defaults to a dev build")
+    parser.add_argument("--version", help="CalVer tag, e.g. v2026.12.31.2, defaults to a dev build")
     parser.add_argument("--check", action="store_true", help="validate tag and print release notes only")
     parser.add_argument("--output", type=Path, help="default: release/<version> or release/dev")
     parser.add_argument("--skip-web", action="store_true", help="use the current go generate ./web output")
@@ -92,7 +78,7 @@ def main():
     if not args.skip_web:
         subprocess.run(["go", "generate", "./web"], cwd=ROOT, check=True)
     out.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%y.%m.%d")
+    stamp = today().strftime("%y.%m.%d")
     with tempfile.TemporaryDirectory(dir=out) as folder:
         work = Path(folder).resolve()
         config = work / "config.yaml"

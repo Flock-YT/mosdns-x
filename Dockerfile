@@ -7,7 +7,7 @@ ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath \
-    -ldflags "-s -w -X github.com/pmkol/mosdns-x/constant.Version=${VERSION#v} -X github.com/pmkol/mosdns-x/constant.BuildTime=$(date -u +%y.%m.%d)" \
+    -ldflags "-s -w -X github.com/pmkol/mosdns-x/constant.Version=${VERSION#v} -X github.com/pmkol/mosdns-x/constant.BuildTime=$(TZ=Asia/Shanghai date +%y.%m.%d)" \
     -o /out/mosdns .
 
 FROM scratch

@@ -96,7 +96,7 @@ MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.7
 
 [Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.2.7`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
 
-`latest` 跟随最高正式版。候选版必须指定完整版本号。为便于回滚，建议固定版本。仓库更新不会自动替换运行中的容器，升级请按[备份、升级与回滚](#备份升级与回滚)操作。
+`latest` 跟随最高正式版。alpha、beta 和 rc 预发布版必须指定完整版本号。为便于回滚，建议固定版本。仓库更新不会自动替换运行中的容器，升级请按[备份、升级与回滚](#备份升级与回滚)操作。
 
 **本地构建**时使用完整源码，移除 `.env` 中的远程镜像设置并执行 `unset MOSDNS_IMAGE`。若改动过前端，先在源码根目录运行 `go generate ./web`，再执行 `docker compose build`。
 

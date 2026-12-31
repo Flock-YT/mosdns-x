@@ -5,9 +5,15 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Sync an existing GHCR release to Docker Hub (e.g. v1.0.0-rc.1)'
+      channel:
+        description: 'sync 仅补同步已有镜像，其他选项会从 main 发布新版本并提交更新日志'
+        type: choice
+        options: [sync, stable, alpha, beta, rc]
+        default: sync
         required: true
+      version:
+        description: '仅 sync 需要填写已有版本号，例如 v2026.12.31.2'
+        required: false
         type: string
 
 permissions:
@@ -19,14 +25,72 @@ concurrency:
   queue: max
 
 jobs:
+  plan:
+    if: github.event_name == 'push' || inputs.channel != 'sync'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.select.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          SYNC_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            git merge-base --is-ancestor HEAD origin/main
+            version="$GITHUB_REF_NAME"
+            python3 release_version.py --pushed "$version"
+          else
+            test "$GITHUB_REF" = refs/heads/main
+            test -z "$SYNC_VERSION"
+            test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+            version=$(python3 release_version.py --next "$CHANNEL")
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   verify:
-    if: github.event_name == 'push'
+    needs: plan
     uses: ./.github/workflows/test.yml
     with:
-      version: ${{ github.ref_name }}
+      version: ${{ needs.plan.outputs.version }}
+
+  record:
+    needs: [plan, verify]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.record.outputs.revision }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: ${{ github.event_name == 'workflow_dispatch' }}
+      - id: record
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$GITHUB_REF" = refs/heads/main
+            test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+            python3 release_version.py --prepare "$VERSION"
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Release $VERSION" -- CHANGELOG.md
+            git tag -a "$VERSION" -m "mosdns-x $VERSION"
+            git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
+          else
+            test "$(git rev-parse "refs/tags/$VERSION^{commit}")" = "$(git rev-parse HEAD)"
+            python3 release_version.py --pushed "$VERSION"
+          fi
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   publish:
-    needs: verify
+    needs: [plan, record]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -38,7 +102,8 @@ jobs:
       - name: Publish verified archives
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ github.ref_name }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          REVISION: ${{ needs.record.outputs.revision }}
           HUB_USER: ${{ vars.DOCKERHUB_USERNAME }}
         run: |
           sha256sum -c SHA256SUMS
@@ -50,19 +115,28 @@ jobs:
           printf '\n### Docker\n\n镜像将在 Release 发布后同步。\n\n' >> RELEASE_NOTES.md
           printf '```sh\ndocker pull %s/mosdns-x:%s\ndocker pull ghcr.io/%s:%s\n```\n' \
             "$HUB_USER" "$VERSION" "${GITHUB_REPOSITORY,,}" "$VERSION" >> RELEASE_NOTES.md
-          flags=()
-          if [[ "$VERSION" == *-rc.* ]]; then
-            flags+=(--prerelease --latest=false)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$VERSION" --jq .sha)" = "$REVISION"
+          if [[ "$VERSION" == *-* ]]; then
+            flags=(--prerelease --latest=false)
+          else
+            # Retrying an older failed publication must not displace a newer release.
+            stable=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
+            highest=$(printf '%s\n' "$stable" "$VERSION" | sort -V | tail -1)
+            flags=(--latest=false)
+            if [[ "$highest" == "$VERSION" ]]; then
+              flags=(--latest)
+            fi
           fi
           gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "mosdns-x $VERSION" --notes-file RELEASE_NOTES.md \
             "${flags[@]}" "${archives[@]}" SHA256SUMS
 
   image:
-    needs: publish
+    needs: [plan, record, publish]
     if: >-
       !cancelled() && (needs.publish.result == 'success' ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.channel == 'sync'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -70,13 +144,21 @@ jobs:
       packages: write
     env:
       HUB_USER: ${{ vars.DOCKERHUB_USERNAME }}
-      VERSION: ${{ inputs.version || github.ref_name }}
+      VERSION: ${{ needs.plan.outputs.version || inputs.version }}
+      BUILD_SHA: ${{ needs.record.outputs.revision }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ needs.record.outputs.revision || github.sha }}
           persist-credentials: false
+      - name: Check selected image
+        run: |
+          test -n "$VERSION"
+          if [[ -n "$BUILD_SHA" ]]; then
+            test "$(git rev-parse HEAD)" = "$BUILD_SHA"
+          fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: github.event_name == 'push'
+        if: needs.publish.result == 'success'
       - name: Install crane for digest-preserving copies
         working-directory: ${{ runner.temp }}
         run: |

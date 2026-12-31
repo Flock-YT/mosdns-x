@@ -3,7 +3,7 @@ import json
 import os
 import subprocess
 
-from release import VERSION
+from release_version import LEGACY, parse
 
 
 def output(*args):
@@ -21,8 +21,21 @@ def digest(ref):
 
 
 def highest_stable(tags):
-    stable = [t for t in tags if VERSION.fullmatch(t) and "-" not in t]
-    return max(stable, key=lambda t: tuple(map(int, t[1:].split("."))), default=None)
+    def rank(tag):
+        if LEGACY.fullmatch(tag):
+            return (0, *map(int, tag[1:].split(".")))
+        stamp, _, ordinal = parse(tag)
+        return (1, stamp, ordinal)
+
+    stable = []
+    for tag in tags:
+        if "-" in tag:
+            continue
+        try:
+            stable.append((rank(tag), tag))
+        except ValueError:
+            continue
+    return max(stable)[1] if stable else None
 
 
 def verify_source(pinned, revision):
@@ -47,12 +60,12 @@ def mirror(source, destination, expected):
 
 
 def publish(repo, hub_user, version, build_sha):
-    if not VERSION.fullmatch(version) or len(version) > 128:
-        raise ValueError("Invalid version tag")
+    if build_sha or not LEGACY.fullmatch(version) or len(version) > 128:
+        parse(version)
     api = f"repos/{repo}"
     release = json.loads(output("gh", "api", f"{api}/releases/tags/{version}"))
     if (release["draft"] or release["tag_name"] != version or
-            release["prerelease"] != ("-rc." in version)):
+            release["prerelease"] != ("-" in version)):
         raise ValueError("Expected a published release matching the version")
     revision = output("gh", "api", f"{api}/commits/refs/tags/{version}", "--jq", ".sha")
     if build_sha and build_sha != revision:
@@ -97,4 +110,4 @@ def publish(repo, hub_user, version, build_sha):
 if __name__ == "__main__":
     env = os.environ
     publish(env["GITHUB_REPOSITORY"], env["HUB_USER"], env["VERSION"],
-            env["GITHUB_SHA"] if env["GITHUB_EVENT_NAME"] == "push" else None)
+            env.get("BUILD_SHA"))

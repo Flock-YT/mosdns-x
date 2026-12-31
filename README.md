@@ -28,7 +28,7 @@
 
 ## 与上游主分支的区别
 
-本仓库由 Flock-YT 独立维护。下表以 [pmkol/mosdns-x 主分支](https://github.com/pmkol/mosdns-x/tree/main) 的共同基线 [v26.05.25 · 10d52d1](https://github.com/pmkol/mosdns-x/tree/10d52d14255b97f73ff90e5d68705f240b20d071) 为准。维护版使用独立的 `v1.0.0` 等版本号，命令仍为 `mosdns`。
+本仓库由 Flock-YT 独立维护。下表以 [pmkol/mosdns-x 主分支](https://github.com/pmkol/mosdns-x/tree/main) 的共同基线 [v26.05.25 · 10d52d1](https://github.com/pmkol/mosdns-x/tree/10d52d14255b97f73ff90e5d68705f240b20d071) 为准。维护版从 v1.2.7 之后采用[日历版本（CalVer）](docs/release.md)，按北京时间标记为 `vYYYY.MM.DD`，同日第二版起追加 `.2`、`.3` 等序号。历史版本和命令 `mosdns` 保持不变。
 
 | 使用场景 | 上游基线 | Flock-YT 维护版 |
 | --- | --- | --- |
