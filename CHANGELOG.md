@@ -4,6 +4,23 @@
 
 ## 未发布
 
+> [!WARNING]
+> **⚠️ 破坏性更新 · 请勿直接替换镜像或二进制文件。** 新版默认写入运行历史，三个插件也更换了存储格式。使用只读配置目录或自动跟随 `latest` 的实例，请先完成以下准备。
+
+### 升级前必读
+
+1. **停机备份。** 保存旧版本号、程序、配置、证书、完整的管理数据目录（含 `token.key`）和插件 JSON 快照。已有运行目录也要备份。
+2. **准备独立可写目录。** 每个实例单独设置主配置的 `state_dir`，默认是主配置旁的 `runtime-data`。不要与 `console.data_dir` 共用。使用仓库 Compose 时，先创建 `./runtime/runtime-data` 并给容器用户写权限，在原有挂载旁增加 `./runtime/runtime-data:/config/runtime-data:rw`，再重建容器。
+3. **检查数据迁移。** `ecs_cache`、`ipapi_tag`、`hot_domain_record` 首次导入兼容快照后只更新 `plugins.db`。请在首次启动前将可信快照放在程序旁，按实例隔离。旧 JSON 不再更新。面板旧版 IP 归属地缓存会清空并按需重建。
+4. **验证与回滚。** 启动后检查 DNS 解析、原有 DoH 链接和持久化告警。如需回滚，请停机并恢复旧程序或镜像及同一时间的整套备份。旧版无法读取新插件库，回滚会丢失备份之后的变更。
+
+### 功能变化
+
+- 新增[纯 DNS 模式](https://github.com/Flock-YT/mosdns-x/blob/v2026.12.31.2/docs/dns-only.md)。支持可信代理和可选的 DoH Token 鉴权，保留面板用户权限、采集策略与历史。已有实例省略 `mode` 时沿用原启动方式。
+- 新增跨模式[运行日志检索](https://github.com/Flock-YT/mosdns-x/blob/v2026.12.31.2/docs/runtime-logs.md)。默认入库，保留 7 天或 64 MiB，可在面板或独立的 `settings.yaml` 修改。文件输出另支持显式开启分段轮转。
+- IP2Location.io 缓存改为最多 30 天，首次升级清理旧的四个月缓存。可选[自定义 API](https://github.com/Flock-YT/mosdns-x/blob/v2026.12.31.2/docs/location-provider.md)，支持字段映射和请求、响应脚本。默认不缓存，失败不回退。
+- 查询明细新增用户、服务和精确域名索引。[三个插件](https://github.com/Flock-YT/mosdns-x/blob/v2026.12.31.2/docs/plugin-state.md)改用增量持久化。升级前请停机备份，容器部署需增加 `runtime-data` 可写挂载，详见[部署说明](https://github.com/Flock-YT/mosdns-x/blob/v2026.12.31.2/docs/deployment.md)。
+
 ## v2026.12.31
 
 - 维护版改用北京时间的日期版本号，格式为 `vYYYY.MM.DD`，同一天的第二版起追加 `.2`、`.3` 等序号。历史标签和镜像保留。自行解析版本号的脚本需支持补零日期和可选的第四段数字。

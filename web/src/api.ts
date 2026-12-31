@@ -2,7 +2,7 @@ import { ref, shallowRef } from 'vue'
 
 export type Server = { serverId: string; name: string; hasDoH: boolean }
 export type Listener = { serverId?: string; protocol?: string; service: 'panel' | 'dns'; panelMode?: 'local' | 'lan' | 'https' | 'proxy'; network: string; addr: string; reverseProxy?: boolean }
-export type Session = { csrf: string; publicURL: string; listeners: Listener[]; servers: Server[] }
+export type Session = { locationSource?: 'builtin' | 'custom'; csrf: string; publicURL: string; listeners: Listener[]; servers: Server[] }
 export type User = { id: string; name: string; enabled: boolean; createdAt: number; lastSeen: number }
 export type Credential = { user: User; url: string }
 export type Settings = { logDays: number; statsDays: number; logEnabled: boolean }
@@ -47,7 +47,7 @@ export function errorText(e: unknown) {
   return e instanceof Error ? e.message : '操作未完成，请稍后重试。'
 }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown, abort?: AbortSignal): Promise<T> {
+export async function api<T>(path: string, method = 'GET', body?: unknown, abort?: AbortSignal, onHeaders?: (h: Headers) => void): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' })
   const started = session.value
   if (method !== 'GET' && started) headers.set('X-CSRF-Token', started.csrf)
@@ -76,6 +76,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, abort
       }
       throw new Error(data?.error || '请求失败（HTTP ' + response.status + '）')
     }
+    if (!controller.signal.aborted && session.value === started) onHeaders?.(response.headers)
     return data
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') {

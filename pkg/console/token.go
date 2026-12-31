@@ -9,6 +9,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 const tokenKeyFile = "token.key"
@@ -30,7 +32,7 @@ func validToken(token string) bool {
 
 // The database is locked before loading the key. Never generate a replacement
 // for a missing key while the database still has encrypted credentials.
-func loadTokenCipher(dir string, users map[string]credential) (cipher.AEAD, error) {
+func loadTokenCipher(dir string, users map[string]credential, db *bolt.DB) (cipher.AEAD, error) {
 	path := filepath.Join(dir, tokenKeyFile)
 	var sample credential
 	for _, rec := range users {
@@ -41,6 +43,18 @@ func loadTokenCipher(dir string, users map[string]credential) (cipher.AEAD, erro
 	}
 	key, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) && sample.SealedToken == "" {
+		// The panel can store a provider secret even with no DoH users.
+		var needsKey bool
+		if err := db.View(func(tx *bolt.Tx) error {
+			b := tx.Bucket(locationConfigBucket)
+			needsKey = b != nil && len(b.Get(locationSecretKey)) != 0
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		if needsKey {
+			return nil, errTokenKey
+		}
 		key = make([]byte, 32)
 		rand.Read(key)
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)

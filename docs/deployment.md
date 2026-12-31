@@ -1,5 +1,8 @@
 # 部署、验证与升级
 
+> [!WARNING]
+> **⚠️ v2026.12.31.2 破坏性更新**　升级前请停机备份，为每个实例准备独立可写的 `state_dir`。Compose 用户需新增 `/config/runtime-data` 可写挂载。三个插件迁移后不再更新旧 JSON。请先阅读[升级与回滚步骤](../CHANGELOG.md#v202612312)。
+
 [返回首页](../README.md) · [示例配置](console.yaml) · [控制台与代理](console.md)
 
 ## 选择发行包
@@ -18,7 +21,7 @@
 
 先按照 [README](../README.md#快速部署) 在前台验证。以下示例使用直连模式，程序按工作目录解析证书和私钥，`console.data_dir` 相对于主配置文件解析。新建专用的低权限用户，让它可以读取证书、私钥和配置，仅对数据目录授予写权限。配置文件包含管理员凭据，请限制读取权限。面板和 DNS 均由代理管理证书时，参见[可信反向代理](console.md#proxy)，无需给 mosdns-x 读取证书和私钥的权限。
 
-例如在使用 systemd 的 Linux 主机上，预先创建 `mosdns` 用户和组，将程序放入 `/usr/local/bin/mosdns`，配置和证书放入 `/etc/mosdns`，把 `console.data_dir` 改为 `/var/lib/mosdns`。以下管理命令按 root 身份执行。
+例如在使用 systemd 的 Linux 主机上，预先创建 `mosdns` 用户和组，将程序放入 `/usr/local/bin/mosdns`，配置和证书放入 `/etc/mosdns`，把 `console.data_dir` 设为 `/var/lib/mosdns/console-data`，将主配置的 `state_dir` 设为 `/var/lib/mosdns/runtime-data`。升级已有实例时保留原管理目录和密钥，另选独立的运行目录。以下管理命令按 root 身份执行。
 
 ```sh
 install -d -o mosdns -g mosdns -m 0700 /var/lib/mosdns
@@ -73,14 +76,14 @@ journalctl -u mosdns-x -n 50
 
 ```sh
 umask 077
-mkdir -p runtime/console-data
+mkdir -p runtime/console-data runtime/runtime-data
 cp docs/console.yaml runtime/config.yaml
 cp /path/to/fullchain.pem runtime/fullchain.pem
 cp /path/to/privkey.pem runtime/privkey.pem
 printf 'MOSDNS_UID=%s\nMOSDNS_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 ```
 
-请替换示例证书路径。在 `runtime/config.yaml` 中将 `public_url` 改为实际地址，核对上游。管理端保持 `127.0.0.1:9090`，数据目录保持 `./console-data`。宿主机的 `runtime/` 只读挂载到 `/config`，其下的 `console-data/` 单独读写。使用文件日志或其他持久化插件时也要为它们指定可写路径。镜像默认时区为 UTC。
+请替换示例证书路径。在 `runtime/config.yaml` 中将 `public_url` 改为实际地址，核对上游。管理端保持 `127.0.0.1:9090`，数据目录保持 `./console-data`。宿主机的 `runtime/` 只读挂载到 `/config`，其下的 `console-data/` 和 `runtime-data/` 分别挂载为可读写目录。运行日志设置写入 `runtime-data/settings.yaml`，切换模式时应保留这两个目录。使用文件日志或其他持久化插件时也要为它们指定可写路径。镜像默认时区为 UTC。
 
 **使用 Host 网络直连面板**时，请使用 v1.2.5 或更高版本。使用局域网 HTTP 时填宿主机实际私网 IP，不能填 `0.0.0.0`，无需映射端口。使用原生 HTTPS 时将证书和私钥放入 `runtime/` 并设置容器内路径，如 `/config/admin-fullchain.pem` 和 `/config/admin-privkey.pem`，确保容器用户可读。修改后重启容器。
 
@@ -91,10 +94,10 @@ printf 'MOSDNS_UID=%s\nMOSDNS_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 **使用已发布的镜像**时，选择包含 `hash-password` 的版本。v1.1.0 及更早版本请使用对应的旧版配置和文档。可在 [Releases](https://github.com/Flock-YT/mosdns-x/releases) 确认目标版本。将以下一行加入 `.env`，按需替换版本号，然后执行 `docker compose pull mosdns`。
 
 ```dotenv
-MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.7
+MOSDNS_IMAGE=flockyt/mosdns-x:v2026.12.31.2
 ```
 
-[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v1.2.7`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
+[Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 GHCR 提供相同的 Linux amd64、arm64 镜像。如需切换到 GHCR，将地址改为 `ghcr.io/flock-yt/mosdns-x:v2026.12.31.2`。Release 页面先于镜像发布，若刚发布的标签仍无法拉取，可查看[同步进度](https://github.com/Flock-YT/mosdns-x/actions/workflows/release.yml)。
 
 `latest` 跟随最高正式版。alpha、beta 和 rc 预发布版必须指定完整版本号。为便于回滚，建议固定版本。仓库更新不会自动替换运行中的容器，升级请按[备份、升级与回滚](#备份升级与回滚)操作。
 
@@ -112,7 +115,7 @@ docker compose ps
 docker compose logs --tail 40 mosdns
 ```
 
-更改账号或密码时，编辑宿主机的 `runtime/config.yaml` 后执行 `docker compose restart mosdns`。无需让容器写入配置文件。
+更改账号或密码时，编辑宿主机的 `runtime/config.yaml` 后执行 `docker compose restart mosdns`。主配置保持只读。
 
 如果只使用 Docker CLI，可在相同目录直接构建并运行。以下命令与 Compose 方案二选一，需使用非 root 用户准备好上述运行目录。
 
@@ -122,6 +125,7 @@ run_dns() {
   docker run --rm -it --network host --read-only --cap-drop ALL \
     --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
     -v "$PWD/runtime:/config:ro" -v "$PWD/runtime/console-data:/config/console-data:rw" \
+    -v "$PWD/runtime/runtime-data:/config/runtime-data:rw" \
     mosdns-x:local "$@"
 }
 run_dns hash-password
@@ -191,6 +195,10 @@ ssh -N -L 127.0.0.1:19090:127.0.0.1:9090 user@server
 仅提供 UDP、TCP、DoT 或 DoQ 时，管理员登录后可直接按服务检查流量，无需生成用户链接。只放行预期客户端所在网络。混合部署时验证 DoH 拒绝无凭证请求，并逐一检查普通 DNS 监听的可访问范围和来源 IP 统计。参见[多服务配置](console.md#multi-server)。
 
 ## 备份、升级与回滚
+
+使用[纯 DNS 模式](dns-only.md)、[运行历史](runtime-logs.md)、[自定义 IP 归属地](location-provider.md)和[插件增量存储](plugin-state.md)时，请使用包含这些功能的构建。旧镜像不识别新增字段。升级前停机备份主配置、原程序、插件旧快照、整个控制台目录及配套密钥。已使用运行目录时一并备份。Compose 升级需先创建宿主机 `runtime/runtime-data`、赋予进程用户写权限，再按新挂载重建容器。
+
+新版首次打开管理库会移除旧的四个月归属地缓存，保留用户与统计。回滚时使用旧程序及匹配的配置与备份，重新核对已撤销的链接和防火墙。旧版无法识别 `mode: dns_only`，恢复带有 `console` 的旧配置可能会重新开放面板。弃用或还原备份时请单独处理归属地缓存的到期和清理。
 
 首次启用多服务统计前，核对主文件和所有 `include` 中的普通 DNS 监听。它们可与 DoH 同时启动，且不验证用户链接。沿用现有管理库和密钥时，原用户、设置和审计保留。日志与汇总改写入 `statistics-v2/`，首次从零开始。旧 `statistics/` 仍占用磁盘，不随新面板清除。备份和回滚请覆盖整个数据目录。
 

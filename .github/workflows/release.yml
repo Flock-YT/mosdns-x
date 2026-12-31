@@ -128,8 +128,12 @@ jobs:
               flags=(--latest)
             fi
           fi
+          title="mosdns-x $VERSION"
+          if grep -Fq '⚠️ 破坏性更新' RELEASE_NOTES.md; then
+            title="$title · ⚠️ 破坏性更新"
+          fi
           gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "mosdns-x $VERSION" --notes-file RELEASE_NOTES.md \
+            --title "$title" --notes-file RELEASE_NOTES.md \
             "${flags[@]}" "${archives[@]}" SHA256SUMS
 
   image:

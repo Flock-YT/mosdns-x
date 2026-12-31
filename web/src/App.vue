@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import {
   Activity, BarChart3, CheckCircle2, CircleAlert,
-  LayoutDashboard, ListFilter, LoaderCircle, LogOut, Menu, UsersRound, Plus,
+  LayoutDashboard, ListFilter, ScrollText, LoaderCircle, LogOut, Menu, UsersRound, Plus,
   RefreshCw, Settings2, ShieldHalf, UserRound, X,
 } from '@lucide/vue'
 import { api, session, booting, bootError, initSession, errorText } from './api'
@@ -23,13 +23,14 @@ const sections = {
   analysis: { icon: Activity, view: defineAsyncComponent(() => import('./pages/Analysis.vue')) },
   ranking: { icon: BarChart3, view: defineAsyncComponent(() => import('./pages/Rankings.vue')) },
   logs: { icon: ListFilter, view: defineAsyncComponent(() => import('./pages/Logs.vue')) },
+  runtime: { icon: ScrollText, view: defineAsyncComponent(() => import('./pages/RuntimeLogs.vue')) },
   users: { icon: UsersRound, view: defineAsyncComponent(() => import('./pages/Users.vue')) },
   security: { icon: ShieldHalf, view: defineAsyncComponent(() => import('./pages/Security.vue')) },
   settings: { icon: Settings2, view: defineAsyncComponent(() => import('./pages/Settings.vue')) },
 }
 const nav = computed<{ label: string; keys: Page[] }[]>(() => [
   { label: '数据洞察', keys: ['overview', 'analysis', 'ranking', 'logs'] },
-  { label: '管理', keys: hasDoH.value ? ['users', 'security', 'settings'] : ['security', 'settings'] },
+  { label: '管理', keys: hasDoH.value ? ['users', 'security', 'runtime', 'settings'] : ['security', 'runtime', 'settings'] },
 ])
 const drawer = ref(false)
 const menuButton = ref<HTMLButtonElement>()
@@ -44,7 +45,7 @@ watch(drawer, async open => {
 narrow.addEventListener('change',resetDrawer)
 onBeforeUnmount(()=>narrow.removeEventListener('change',resetDrawer))
 const leaving = ref(false)
-const hasScope = computed(() => page.value !== 'settings')
+const hasScope = computed(() => !['settings','runtime'].includes(page.value))
 async function logout() {
   leaving.value = true
   const before = session.value
@@ -107,7 +108,7 @@ onMounted(initSession)
           <button class="link" @click="refresh()">重试</button>
         </div>
         <StorageNotice v-if="summary" :storage="summary.storage" :hide-link="page==='settings'" />
-        <component v-if="ready && (summary || ['logs','users','settings'].includes(page))" :is="sections[page].view" />
+        <component v-if="ready && (summary || ['logs','users','settings','runtime'].includes(page))" :is="sections[page].view" />
         <div v-else-if="!error" class="stack" aria-label="加载中" role="status">
           <div class="skeleton" /><div class="grid two"><div class="skeleton" /><div class="skeleton" /></div>
         </div>

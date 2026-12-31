@@ -158,3 +158,68 @@ func TestProxyDoHRequiresTrustedPeerAndToken(t *testing.T) {
 		})
 	}
 }
+
+func TestDNSOnlyAnonymousRequiresTrustedProxy(t *testing.T) {
+	wire, err := new(dns.Msg).SetQuestion("www.example.", dns.TypeA).Pack()
+	require.NoError(t, err)
+	for _, unix := range []bool{false, true} {
+		proxy := &reverseproxy.Config{TrustUnixSocket: unix}
+		if !unix {
+			proxy.TrustedProxies = []string{"172.18.0.2"}
+		}
+		require.NoError(t, proxy.Validate(unix, "X-Real-IP"))
+		for _, tc := range []struct {
+			name string
+			want int
+		}{
+			{"ok", 200}, {"ip", 403}, {"scheme", 403}, {"peer", 403}, {"token", 403}, {"malformed", 400},
+		} {
+			if unix && tc.name == "peer" {
+				continue
+			}
+			t.Run(tc.name, func(t *testing.T) {
+				p := new(proxyProbe)
+				h, err := H.NewHandler(H.HandlerOpts{DNSHandler: p, Path: "/private", Anonymous: true, Counters: p, ReverseProxy: proxy, SrcIPHeader: "X-Real-IP"})
+				require.NoError(t, err)
+				body := wire
+				if tc.name == "malformed" {
+					body = wire[:len(wire)-2]
+				}
+				req := httptest.NewRequest("POST", "/private", bytes.NewReader(body))
+				req.RemoteAddr = "172.18.0.2:8090"
+				if unix {
+					req.RemoteAddr = "@"
+				}
+				req.Header.Set("Content-Type", "application/dns-message")
+				req.Header.Set("X-Forwarded-Proto", "https")
+				req.Header.Set("X-Real-IP", "2001:db8::1")
+				req.Header.Set("X-Forwarded-For", "172.18.0.2")
+				switch tc.name {
+				case "ip":
+					req.Header.Add("X-Real-IP", "192.0.2.1")
+				case "scheme":
+					req.Header.Del("X-Forwarded-Proto")
+				case "peer":
+					req.RemoteAddr = "192.0.2.1:1234"
+				case "token":
+					req.URL.Path += "/invalid"
+				}
+				w := httptest.NewRecorder()
+				(&eHandler{h}).ServeHTTP(w, req)
+				require.Equal(t, tc.want, w.Code)
+				require.Zero(t, p.authorized)
+				require.Zero(t, p.seen)
+				switch tc.want {
+				case 200:
+					require.NotNil(t, p.meta)
+					require.Empty(t, p.meta.GetUserID())
+					require.Equal(t, "2001:db8::1", p.meta.GetClientAddr().String())
+				case 403:
+					require.Equal(t, &proxyProbe{rejected: 1}, p)
+				case 400:
+					require.Equal(t, &proxyProbe{malformed: 1}, p)
+				}
+			})
+		}
+	}
+}

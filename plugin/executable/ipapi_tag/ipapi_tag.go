@@ -22,6 +22,7 @@ import (
 	"github.com/pmkol/mosdns-x/pkg/dnsutils"
 	"github.com/pmkol/mosdns-x/pkg/executable_seq"
 	"github.com/pmkol/mosdns-x/pkg/lru"
+	"github.com/pmkol/mosdns-x/pkg/pluginstate"
 	"github.com/pmkol/mosdns-x/pkg/query_context"
 	"golang.org/x/sync/singleflight"
 )
@@ -108,7 +109,7 @@ type plugin struct {
 	closed               bool
 	wg                   sync.WaitGroup
 	once                 sync.Once
-	path                 string
+	journal              *pluginstate.Journal[cacheKey, cacheEntry]
 }
 
 func Init(bp *coremain.BP, v any) (coremain.Plugin, error) {
@@ -178,8 +179,11 @@ func Init(bp *coremain.BP, v any) (coremain.Plugin, error) {
 		TagFormat string `json:"tag_format"`
 		Priority  string `json:"priority"`
 	}{a.SearchURL, a.TagFormat, a.Priority})
-	p := &plugin{BP: bp, searchURL: search, tagFormat: format, priority: a.Priority, timeout: time.Duration(a.CacheTimeout) * time.Minute, client: &http.Client{Transport: transport}, configID: fmt.Sprintf("%x", sha256.Sum256(cfg)), cache: lru.NewLRU[cacheKey, cacheEntry](a.Size, nil), pending: map[cacheKey]bool{}, ctx: ctx, cancel: cancel}
-	p.enablePersistence()
+	p := &plugin{BP: bp, searchURL: search, tagFormat: format, priority: a.Priority, timeout: time.Duration(a.CacheTimeout) * time.Minute, client: &http.Client{Transport: transport}, configID: fmt.Sprintf("%x", sha256.Sum256(cfg)), pending: map[cacheKey]bool{}, ctx: ctx, cancel: cancel}
+	p.cache = lru.NewLRU[cacheKey, cacheEntry](a.Size, func(k cacheKey, _ cacheEntry) { p.journal.Removed(k) })
+	if bp.M() != nil && bp.M().PluginState() != nil {
+		p.enablePersistence(bp.M().PluginState(), a.Size)
+	}
 	return p, nil
 }
 func (p *plugin) selectSource(q *query_context.Context) (cacheKey, bool) {
@@ -274,6 +278,7 @@ func (p *plugin) storeLocked(k cacheKey, tag string) {
 	now := time.Now()
 	p.generation++
 	p.cache.Add(k, cacheEntry{tag, now.Add(p.timeout - p.timeout/20), now.Add(p.timeout), p.generation})
+	p.journal.Changed(k)
 }
 func (p *plugin) tagFor(ctx context.Context, k cacheKey) string {
 	p.mu.Lock()

@@ -4,7 +4,7 @@ import { rollingRange } from './format'
 
 export const pages = {
   overview: '运行概览', analysis: '流量分析', users: '用户管理', ranking: '排行榜',
-  logs: '查询日志', security: '安全监控', settings: '系统设置',
+  logs: '查询日志', runtime: '运行日志', security: '安全监控', settings: '系统设置',
 }
 export type Page = keyof typeof pages
 const hash = ref(location.hash)
@@ -177,13 +177,21 @@ export async function refresh(auto = false) {
     if (interval.value.to !== fresh.to) interval.value = fresh
   }
   if (!auto) refreshVersion.value++
+  if (page.value === 'runtime') {
+    // Process history has its own time range and no per-user DNS scope.
+    error.value = ''
+    busy.value = false
+    ready.value = true
+    return
+  }
   const all = page.value === 'security' || page.value === 'users'
   const recent = rollingRange(3600)
   const query = page.value === 'settings' ? 'from=' + recent.from + '&to=' + recent.to : queryString(!all).toString()
   // Keep credential management available independently of a failed statistics read.
   const loadSummary = async () => {
     if (page.value === 'logs') return
-    const data = await api<Summary>('summary?' + query, 'GET', undefined, signal)
+    const view = page.value === 'settings' ? '&view=storage' : page.value === 'users' ? '&view=users' : ''
+    const data = await api<Summary>('summary?' + query + view, 'GET', undefined, signal)
     if (seq !== token) return
     for (const k of ['users','domains','failures','upstreams','types','protocols','rcodes','trend','heatmap','caches'] as const) data[k] ??= []
     summary.value = data
@@ -230,6 +238,7 @@ export function useConsole() {
       message.value = ''
       busy.value = false
     }
+    if (page.value !== 'runtime' && !settings.value) ready.value = false
     summary.value = undefined
     error.value = ''
     if (loggedIn) refresh()

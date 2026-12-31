@@ -313,6 +313,19 @@ func (s *Store) SummaryContext(ctx context.Context, from, to time.Time, userID, 
 // SummaryFor keeps plugin counters global. Live QPS and anonymous counters
 // follow the server selection, independently of user and domain filters.
 func (s *Store) SummaryFor(ctx context.Context, from, to time.Time, scope Scope) (Summary, error) {
+	return s.summaryFor(ctx, from, to, scope, false)
+}
+
+// UserCounts skips upstream and domain rankings during the periodic refresh
+// of the user management page. It uses the same time boundaries as SummaryFor.
+func (s *Store) UserCounts(ctx context.Context, from, to time.Time, scope Scope) (Summary, error) {
+	return s.summaryFor(ctx, from, to, scope, true)
+}
+
+// StorageStatus is a snapshot, independent of the selected DNS time range.
+func (s *Store) StorageStatus() Storage { return s.storage() }
+
+func (s *Store) summaryFor(ctx context.Context, from, to time.Time, scope Scope, usersOnly bool) (Summary, error) {
 	if err := s.commandContext(ctx, request{}); err != nil {
 		return Summary{}, err
 	}
@@ -323,12 +336,16 @@ func (s *Store) SummaryFor(ctx context.Context, from, to time.Time, scope Scope)
 	}
 	logCutoff, cutoff := s.cutoffs()
 	to = s.endTime(to)
-	upstreams, err := s.rankUpstreams(ctx, from, to, logCutoff, scope.filter())
-	if err != nil {
-		if ctx.Err() == nil {
-			s.problem("上游统计读取失败，请检查存储目录", 0)
+	var upstreams []UpstreamRow
+	if !usersOnly {
+		var err error
+		upstreams, err = s.rankUpstreams(ctx, from, to, logCutoff, scope.filter())
+		if err != nil {
+			if ctx.Err() == nil {
+				s.problem("上游统计读取失败，请检查存储目录", 0)
+			}
+			return Summary{}, err
 		}
-		return Summary{}, err
 	}
 	if from.Before(cutoff) {
 		from = cutoff
@@ -369,6 +386,21 @@ func (s *Store) SummaryFor(ctx context.Context, from, to time.Time, scope Scope)
 				if err := ctx.Err(); err != nil {
 					return err
 				}
+				if usersOnly {
+					if len(k) < 9 || len(v) < 8 {
+						return errCorrupt
+					}
+					if k[8] == query {
+						e, err := readDimensions(k[9:])
+						if err != nil {
+							return err
+						}
+						if len(e.user) > 0 && e.matches(a.match) {
+							a.users.add(e.user, be.Uint64(v))
+						}
+					}
+					continue
+				}
 				if err := a.collect(k, v); err != nil {
 					return err
 				}
@@ -382,6 +414,9 @@ func (s *Store) SummaryFor(ctx context.Context, from, to time.Time, scope Scope)
 			s.problem("统计读取失败，请检查存储目录", 0)
 			return Summary{}, err
 		}
+	}
+	if usersOnly {
+		return Summary{Users: a.users.rank(len(a.users)), Storage: a.Storage}, nil
 	}
 	if err := a.domains.finish(&a.Summary); err != nil {
 		if ctx.Err() == nil {

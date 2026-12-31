@@ -15,5 +15,6 @@ services:
     volumes:
       - ./runtime:/config:ro
       - ./runtime/console-data:/config/console-data:rw
+      - ./runtime/runtime-data:/config/runtime-data:rw
     restart: unless-stopped
     stop_grace_period: 30s

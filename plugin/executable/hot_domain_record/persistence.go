@@ -8,16 +8,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go.uber.org/zap"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pmkol/mosdns-x/pkg/pluginstate"
+	"go.uber.org/zap"
 )
 
 var claims = struct {
@@ -38,24 +39,6 @@ type persistedStatistics struct {
 
 func modelFingerprint() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte("half-life-30m-2x15m-256bits-diversity-15+15-latency-20-250ms-2q-v1")))
-}
-func safeStateFileName(tag string) string {
-	var b strings.Builder
-	for _, r := range tag {
-		if b.Len() >= 64 {
-			break
-		}
-		if r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	base := strings.Trim(b.String(), "_-")
-	if base == "" {
-		base = "plugin"
-	}
-	return fmt.Sprintf("hot_domain_%s_%x.json", base, sha256.Sum256([]byte(tag)))
 }
 
 // Resolve existing symlinks, including on the parent of an output that has not been created yet.
@@ -105,18 +88,34 @@ func (p *plugin) releasePaths() {
 	delete(claims.paths, p.state)
 }
 func (p *plugin) startPersistence() error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	p.state = filepath.Join(filepath.Dir(exe), "hot_domain_cache", safeStateFileName(p.Tag()))
+	var err error
 	p.path, err = canonicalPath(p.path)
 	if err != nil {
 		return err
 	}
-	p.state, err = canonicalPath(p.state)
+	// A missing or inaccessible legacy directory must not prevent startup.
+	// Keep its filename reserved to avoid replacing a rollback snapshot.
+	legacy, err := pluginstate.LegacyPath("hot_domain_cache", "hot_domain", p.Tag())
 	if err != nil {
-		return err
+		p.L().Warn("locate old hot domain snapshot", zap.Error(err))
+	} else if p.state, err = canonicalPath(legacy); err != nil {
+		p.state = legacy
+	}
+
+	var store *pluginstate.Store
+	if p.M() != nil {
+		store = p.M().PluginState()
+	}
+	if store != nil {
+		for _, reserved := range []string{store.Path(), filepath.Join(filepath.Dir(store.Path()), "settings.yaml")} {
+			name, err := canonicalPath(reserved)
+			if err != nil {
+				return err
+			}
+			if p.path == name {
+				return fmt.Errorf("hot domain output conflicts with runtime storage: %s", p.path)
+			}
+		}
 	}
 	claims.Lock()
 	if p.path == p.state || claims.paths[p.path] || claims.paths[p.state] {
@@ -124,13 +123,15 @@ func (p *plugin) startPersistence() error {
 		return fmt.Errorf("hot domain file is already in use: %s", p.path)
 	}
 	claims.paths[p.path] = true
-	claims.paths[p.state] = true
+	if p.state != "" {
+		claims.paths[p.state] = true
+	}
 	claims.Unlock()
 	if err = p.prepareOutput(); err != nil {
 		p.L().Warn("prepare output", zap.Error(err))
 	}
-	if err = p.restoreStatistics(); err != nil {
-		p.L().Warn("restore; starting with empty statistics", zap.Error(err))
+	if store != nil {
+		p.enablePersistence(store, legacy)
 	}
 	p.worker.Add(1)
 	go p.runPersistence()
@@ -181,58 +182,122 @@ func (p *plugin) prepareOutput() error {
 	}
 	return nil
 }
-func (p *plugin) restoreStatistics() error {
-	f, err := os.Open(p.state)
-	if os.IsNotExist(err) {
-		return nil
-	}
+
+// Remember whether the exporter has owned the TXT file, even after all its
+// records have expired. The reserved key cannot be a DNS name.
+const observedKey = "\x00"
+
+func (p *plugin) enablePersistence(store *pluginstate.Store, legacy string) {
+	// Exclusions are applied per row, allowing the other names to keep their
+	// history after a change. Switching the grouping model invalidates all rows.
+	table, err := store.Bind(PluginType, p.Tag(), pluginstate.Fingerprint(modelFingerprint(), p.args.RootDomain), func() ([]pluginstate.Row, error) {
+		return p.migrate(legacy)
+	})
 	if err != nil {
-		return err
+		p.L().Warn("hot domain migration or storage unavailable", zap.Error(err))
 	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return err
+	if table == nil {
+		return
 	}
-	if fi.Size() > 384<<20 {
-		return errors.New("statistics snapshot exceeds 384 MiB")
+	if err := p.restore(table); err != nil {
+		p.L().Warn("hot domain restore incomplete", zap.Error(err))
 	}
+}
+
+func validRecord(r domainRecord, now time.Time) bool {
+	return r.Name != observedKey && validDomainName(r.Name) && !strings.ContainsRune(r.Name, 0) &&
+		r.Name == strings.ToLower(r.Name) && !r.UpdatedAt.IsZero() && !r.LastSeen.IsZero() &&
+		!r.LastSeen.After(now) && !r.UpdatedAt.After(now) && r.Requests > 0 && !math.IsNaN(r.Count) &&
+		r.Count >= 0 && r.LatencyMass >= 0
+}
+
+func (p *plugin) migrate(path string) ([]pluginstate.Row, error) {
 	var s persistedStatistics
-	dec := json.NewDecoder(f)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&s); err != nil {
-		return err
+	if err := pluginstate.ReadLegacy(path, &s); err != nil {
+		return nil, err
 	}
-	if dec.Decode(new(any)) != io.EOF {
-		return errors.New("invalid trailing statistics data")
+	now := time.Now()
+	if s.Version != 2 || s.ModelFingerprint != modelFingerprint() || s.PluginTag != p.Tag() || s.RootDomain != p.args.RootDomain || s.SavedAt.IsZero() || s.SavedAt.After(now) || !s.HadObservations && len(s.Records) > 0 {
+		return nil, errors.New("incompatible hot domain snapshot")
 	}
-	if s.Version != 2 || s.ModelFingerprint != modelFingerprint() || s.PluginTag != p.Tag() || s.RootDomain != p.args.RootDomain {
-		return errors.New("incompatible statistics model")
+	var rows []pluginstate.Row
+	if s.HadObservations {
+		rows = append(rows, pluginstate.Row{Key: observedKey, Value: []byte{1}})
 	}
 	seen := map[string]bool{}
 	for _, r := range s.Records {
-		if seen[r.Name] || !validDomainName(r.Name) || r.UpdatedAt.IsZero() || r.LastSeen.IsZero() || r.Requests == 0 || math.IsNaN(r.Count) || r.Count < 0 || r.LatencyMass < 0 {
-			return errors.New("invalid statistics record")
+		if seen[r.Name] || !validRecord(r, now) {
+			return nil, errors.New("invalid hot domain record")
 		}
 		seen[r.Name] = true
-	}
-	now := time.Now()
-	for _, record := range s.Records {
-		if !recordAlive(record, now) || p.exclude.matches(record.Name) {
+		if !recordAlive(r, now) || p.exclude.matches(r.Name) {
 			continue
 		}
-		r := record
+		row, err := pluginstate.Encode(r.Name, r)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+func (p *plugin) restore(table *pluginstate.Table) error {
+	p.journal = pluginstate.NewJournal[string, domainRecord](table)
+	now := time.Now()
+	var invalid int
+	var records []*domainRecord
+	err := table.Read(func(key string, data []byte) error {
+		p.journal.Loaded(key)
+		if key == observedKey {
+			p.observed = bytes.Equal(data, []byte{1})
+			return nil
+		}
+		var r domainRecord
+		if json.Unmarshal(data, &r) != nil || r.Name != key || !validRecord(r, now) {
+			invalid++
+			p.journal.Removed(key)
+			return nil
+		}
+		if !recordAlive(r, now) || p.exclude.matches(key) {
+			p.journal.Removed(key)
+			return nil
+		}
 		advanceRecord(&r, now)
+		records = append(records, &r)
+		return nil
+	})
+	slices.SortFunc(records, func(a, b *domainRecord) int { return a.LastSeen.Compare(b.LastSeen) })
+	for _, r := range records {
 		queue := &p.probation
 		if r.Protected {
 			queue = &p.protected
 		}
-		p.entries[r.Name] = queue.PushBack(&r)
+		p.entries[r.Name] = queue.PushBack(r)
 	}
 	p.enforceCapacity()
-	p.observed = s.HadObservations
-	return nil
+	if invalid > 0 {
+		return errors.Join(err, fmt.Errorf("ignored %d invalid domain records", invalid))
+	}
+	return err
 }
+func (p *plugin) save() error {
+	return p.journal.Flush(&p.mu, func(k string) domainRecord {
+		if k == observedKey {
+			return domainRecord{}
+		}
+		return *p.entries[k].Value.(*domainRecord)
+	}, func(k string, r domainRecord, present bool) (pluginstate.Row, error) {
+		if !present {
+			return pluginstate.Row{Key: k}, nil
+		}
+		if k == observedKey {
+			return pluginstate.Row{Key: observedKey, Value: []byte{1}}, nil
+		}
+		return pluginstate.Encode(k, r)
+	})
+}
+
 func (p *plugin) snapshot(now time.Time) ([]domainRecord, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -291,14 +356,8 @@ func (p *plugin) runPersistence() {
 			}
 		}
 		if persist {
-			sort.SliceStable(records, func(i, j int) bool { return records[i].Name < records[j].Name })
-			snapshot := persistedStatistics{2, p.Tag(), modelFingerprint(), p.args.RootDomain, p.exclude.fingerprint(), now, observed, records}
-			data, err := json.Marshal(&snapshot)
-			if err == nil {
-				err = writeFileAtomically(p.state, append(data, '\n'), 0600)
-			}
-			if err != nil {
-				p.L().Warn("save statistics", zap.Error(err))
+			if err := p.save(); err != nil {
+				p.L().Warn("save hot domain statistics", zap.Error(err))
 			}
 		}
 	}

@@ -1,9 +1,7 @@
 package hot_domain_record
 
 import (
-	"crypto/sha256"
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -42,15 +40,4 @@ func (e *domainExclusions) matches(name string) bool {
 		}
 		name = rest
 	}
-}
-func (e *domainExclusions) fingerprint() string {
-	var rules []string
-	for k := range e.exact {
-		rules = append(rules, k)
-	}
-	for k := range e.suffixes {
-		rules = append(rules, "*."+k)
-	}
-	sort.Strings(rules)
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(rules, "\n"))))
 }

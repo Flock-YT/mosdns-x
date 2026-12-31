@@ -98,10 +98,18 @@ func (c *Console) routes() {
 	add("GET", "settings/login", c.loginSettings)
 	add("PUT", "settings/login", c.loginSettings)
 	add("POST", "clear", c.clear)
+	add("GET", "settings/runtime-logs", c.runtimeSettings)
+	add("PUT", "settings/runtime-logs", c.runtimeSettings)
+	add("GET", "runtime-logs", c.runtimeLogs)
+	add("POST", "runtime-logs/clear", c.clearRuntime)
 	add("GET", "audit", c.getAudit)
 	add("GET", "summary", c.usage)
 	add("GET", "logs", c.usage)
 	add("POST", locationPath, c.lookupLocations)
+	add("GET", locationSettingsPath, c.locationSettings)
+	add("PUT", locationSettingsPath, c.locationSettings)
+	add("POST", locationTestPath, c.testLocation)
+	add("POST", locationSettingsPath+"/clear", c.clearLocationCache)
 	add("GET", "security/client-ips", c.usage)
 	add("GET", "security/non-doh-ips", c.usage)
 	c.router.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -129,6 +137,10 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if c.router == nil {
+		http.NotFound(w, r)
+		return
+	}
 	c.router.ServeHTTP(w, r)
 }
 
@@ -186,7 +198,11 @@ func (c *Console) dispatch(r *request, handler endpoint) (any, error) {
 		if origins := r.Header.Values("Origin"); len(origins) != 1 || origins[0] != r.origin {
 			return nil, &apiError{403, "请求来源不匹配，请检查管理地址和代理设置"}
 		}
-		body, err := io.ReadAll(http.MaxBytesReader(r.w, r.Body, 8192))
+		limit := int64(8192)
+		if r.Pattern == "PUT "+apiPath+locationSettingsPath || r.Pattern == "POST "+apiPath+locationTestPath {
+			limit = 64 << 10
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(r.w, r.Body, limit))
 		if err != nil {
 			return nil, invalid("请求过大或内容不完整")
 		}
@@ -200,7 +216,7 @@ func (c *Console) dispatch(r *request, handler endpoint) (any, error) {
 		// Location batches use POST to keep IPs out of URLs. They still
 		// require Origin, session and CSRF checks, but never change admin
 		// state. Do not serialize admin operations behind remote I/O.
-		if r.Pattern != "POST "+apiPath+locationPath {
+		if r.Pattern != "POST "+apiPath+locationPath && r.Pattern != "POST "+apiPath+locationTestPath {
 			c.write.Lock()
 			defer c.write.Unlock()
 		}
@@ -237,7 +253,7 @@ func (r *request) setCookie(value string) {
 }
 
 func (c *Console) getSession(r *request) (any, error) {
-	return map[string]any{"csrf": r.session.csrf, "publicURL": c.publicURL, "listeners": c.listeners, "servers": c.servers}, nil
+	return map[string]any{"locationSource": c.locations.source.Load().name(), "csrf": r.session.csrf, "publicURL": c.publicURL, "listeners": c.listeners, "servers": c.servers}, nil
 }
 
 // One global budget for the single administrator. Forwarding headers cannot

@@ -46,6 +46,7 @@ type LogConfig struct {
 	OmitTime bool `yaml:"omit_time"`
 
 	StorgeTime int64 `yaml:"storge_time"`
+	Rotate     bool  `yaml:"rotate"`
 
 	// parsed level
 	lvl zapcore.Level
@@ -71,6 +72,9 @@ func NewLoggerWithClose(lc *LogConfig) (*zap.Logger, func() error, error) {
 	if lc.StorgeTime < 0 || lc.StorgeTime > math.MaxInt64/int64(time.Second) {
 		return nil, nil, errors.New("log.storge_time must be non-negative seconds and fit in a time.Duration")
 	}
+	if lc.Rotate && lc.StorgeTime == 0 {
+		return nil, nil, errors.New("log.rotate requires positive log.storge_time")
+	}
 	if lc.StorgeTime > 0 && lc.OmitTime {
 		return nil, nil, errors.New("log.omit_time must be false when log.storge_time is enabled")
 	}
@@ -81,7 +85,14 @@ func NewLoggerWithClose(lc *LogConfig) (*zap.Logger, func() error, error) {
 	lc.lvl = level
 	var out zapcore.WriteSyncer = stderr
 	closeOutput := func() error { return nil }
-	if lc.StorgeTime > 0 {
+	if lc.Rotate {
+		w, err := newRotator(lc.File, time.Duration(lc.StorgeTime)*time.Second)
+		if err != nil {
+			return nil, nil, fmt.Errorf("open rotating log file: %w", err)
+		}
+		out = w
+		closeOutput = w.Close
+	} else if lc.StorgeTime > 0 {
 		w, err := newRetentionWriter(lc.File, time.Duration(lc.StorgeTime)*time.Second)
 		if err != nil {
 			return nil, nil, fmt.Errorf("open retained log file: %w", err)

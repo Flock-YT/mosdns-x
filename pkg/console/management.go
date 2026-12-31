@@ -330,7 +330,16 @@ func (c *Console) usage(r *request) (any, error) {
 		return withLocationIPs(result), err
 	}
 	if r.Pattern == "GET "+apiPath+"summary" {
-		summary, err := c.stats.SummaryFor(r.Context(), from, to, scope)
+		var summary dnsstats.Summary
+		var err error
+		switch params.Get("view") {
+		case "users":
+			summary, err = c.stats.UserCounts(r.Context(), from, to, scope)
+		case "storage":
+			summary.Storage = c.stats.StorageStatus()
+		default:
+			summary, err = c.stats.SummaryFor(r.Context(), from, to, scope)
+		}
 		c.auditHealth(&summary.Storage)
 		return summary, err
 	}

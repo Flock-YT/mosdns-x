@@ -65,6 +65,10 @@ func writeLogs(b *bolt.Bucket, number uint32, events []record) error {
 	if err := indexClientIPs(b, events); err != nil {
 		return err
 	}
+	idx, err := prepareLogIndex(b)
+	if err != nil {
+		return err
+	}
 	b.FillPercent = .9
 	for _, r := range events {
 		id, err := b.NextSequence()
@@ -87,6 +91,14 @@ func writeLogs(b *bolt.Bucket, number uint32, events []record) error {
 		if err := b.Put(k, v); err != nil {
 			return err
 		}
+		if idx != nil {
+			if err := addLogIndex(idx, k, r.Event); err != nil {
+				return err
+			}
+		}
+	}
+	if idx != nil {
+		return idx.SetSequence(b.Sequence())
 	}
 	return nil
 }
@@ -194,6 +206,7 @@ func (s *Store) LogsFor(ctx context.Context, from, to time.Time, scope Scope, qt
 	}
 	qtype, rcode = strings.ToUpper(qtype), strings.ToUpper(rcode)
 	f := scope.filter()
+	prefix := f.logPrefix()
 	lo, hi := stamp(from), stamp(to)
 	if after != nil && bytes.Compare(after, hi) < 0 {
 		hi = after
@@ -212,20 +225,23 @@ func (s *Store) LogsFor(ctx context.Context, from, to time.Time, scope Scope, qt
 		// when a slow query finishes after a more recent one.
 		base := len(entries)
 		err := s.logs.visit(p, func(b *bolt.Bucket) error {
-			c := b.Cursor()
-			k, v := c.Seek(hi)
-			if k == nil {
-				k, v = c.Last()
-			} else {
-				k, v = c.Prev()
-			}
+			c := newLogCursor(b, prefix, lo, hi)
 			n := 0
-			for ; k != nil && bytes.Compare(k, lo) >= 0; k, v = c.Prev() {
+			for {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				if len(k) != logKeySize {
-					return errCorrupt
+				k, v, err := c.prev()
+				if err != nil {
+					return err
+				}
+				if k == nil {
+					break
+				}
+				// A rollback may have removed expired primary rows without
+				// knowing about their secondary keys.
+				if v == nil && len(c.prefix) > 0 {
+					continue
 				}
 				latency, details, row, err := splitLog(v)
 				if err != nil {

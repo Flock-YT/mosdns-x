@@ -39,10 +39,16 @@ import (
 	"github.com/pmkol/mosdns-x/pkg/console"
 	"github.com/pmkol/mosdns-x/pkg/data_provider"
 	"github.com/pmkol/mosdns-x/pkg/executable_seq"
+	"github.com/pmkol/mosdns-x/pkg/pluginstate"
+	"github.com/pmkol/mosdns-x/pkg/runtimehistory"
 	"github.com/pmkol/mosdns-x/pkg/safe_close"
 )
 
 type Mosdns struct {
+	dnsOnly     bool
+	tokenAuth   bool
+	history     *runtimehistory.Store
+	pluginState *pluginstate.Store
 	console     *console.Console
 	consolePath string
 	logger      *zap.Logger
@@ -66,7 +72,13 @@ type Mosdns struct {
 	sc          *safe_close.SafeClose
 }
 
-func RunMosdns(cfg *Config) error { return runMosdns(context.Background(), cfg) }
+func RunMosdns(cfg *Config) error {
+	if cfg.StateDir == "" {
+		cfg.StateDir = "runtime-data"
+	}
+	return runMosdns(context.Background(), cfg)
+}
+
 func runMosdns(ctx context.Context, cfg *Config) (retErr error) {
 	base, err := validateConsole(cfg)
 	if err != nil {
@@ -83,7 +95,13 @@ func runMosdns(ctx context.Context, cfg *Config) (retErr error) {
 	}
 
 	defer func() { retErr = errors.Join(retErr, closeLogger()) }()
+	history := runtimehistory.Open(cfg.StateDir)
+	defer func() { retErr = errors.Join(retErr, history.Close()) }()
+	lg = history.Attach(lg)
 	m := &Mosdns{
+		dnsOnly:     cfg.Mode == dnsOnly,
+		tokenAuth:   cfg.tokenAuth(),
+		history:     history,
 		logger:      lg,
 		dataManager: data_provider.NewDataManager(),
 		execs:       make(map[string]executable_seq.Executable),
@@ -101,16 +119,33 @@ func runMosdns(ctx context.Context, cfg *Config) (retErr error) {
 			return err
 		}
 		m.consolePath = base
-		if err := m.openConsole(cfg.Console, cfg.Servers, catalog); err != nil {
+		if m.dnsOnly {
+			m.console, err = console.OpenDNS(cfg.Console.DataDir)
+		} else {
+			err = m.openConsole(cfg.Console, cfg.Servers, catalog)
+		}
+		if err != nil {
 			return fmt.Errorf("console: %w", err)
 		}
 	}
-	m.httpAPIMux.Handle("/metrics", promhttp.HandlerFor(m.metricsReg, promhttp.HandlerOpts{}))
-	m.httpAPIMux.HandleFunc("/debug/pprof/", pprof.Index)
-	m.httpAPIMux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
-	m.httpAPIMux.HandleFunc("/debug/pprof/profile", pprof.Profile)
-	m.httpAPIMux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
-	m.httpAPIMux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	if !m.dnsOnly {
+		m.httpAPIMux.Handle("/metrics", promhttp.HandlerFor(m.metricsReg, promhttp.HandlerOpts{}))
+		m.httpAPIMux.HandleFunc("/debug/pprof/", pprof.Index)
+		m.httpAPIMux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+		m.httpAPIMux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+		m.httpAPIMux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+		m.httpAPIMux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	}
+	// Open one shared state database only if a configured plugin needs it.
+	for _, pc := range cfg.Plugins {
+		if pc.Type == "ecs_cache" || pc.Type == "ipapi_tag" || pc.Type == "hot_domain_record" {
+			m.pluginState, err = pluginstate.Open(cfg.StateDir)
+			if err != nil {
+				lg.Warn("plugin state unavailable, using memory only", zap.Error(err))
+			}
+			break
+		}
+	}
 
 	// Init data manager
 	dupTag := make(map[string]struct{})
@@ -158,7 +193,7 @@ func runMosdns(ctx context.Context, cfg *Config) (retErr error) {
 
 		m.addPlugin(p)
 		// Also add it to api mux if plugin implements http.Handler.
-		if h, ok := p.(http.Handler); ok {
+		if h, ok := p.(http.Handler); ok && !m.dnsOnly {
 			m.httpAPIMux.Handle(fmt.Sprintf("/plugins/%s/", p.Tag()), h)
 		}
 	}
@@ -225,6 +260,7 @@ func (m *Mosdns) shutdown() error {
 	for i := len(m.plugins) - 1; i >= 0; i-- {
 		err = errors.Join(err, m.plugins[i].Close())
 	}
+	err = errors.Join(err, m.pluginState.Close())
 	m.dataManager.Close()
 	if m.console != nil {
 		err = errors.Join(err, m.console.Close())
@@ -250,6 +286,9 @@ func (m *Mosdns) addPlugin(p Plugin) {
 		m.matchers[p.Tag()] = p
 	}
 }
+
+// PluginState is shared for the lifetime of this instance. It is nil if storage is unavailable.
+func (m *Mosdns) PluginState() *pluginstate.Store { return m.pluginState }
 
 func (m *Mosdns) GetDataManager() *data_provider.DataManager {
 	return m.dataManager

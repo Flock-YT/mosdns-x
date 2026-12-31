@@ -85,7 +85,7 @@ func TestLocationPublicClientsOnly(t *testing.T) {
 
 func TestLocationExpiryAndRestart(t *testing.T) {
 	c, dir := setup(t)
-	at := time.Date(2026, 10, 31, 10, 11, 12, 0, time.UTC)
+	at := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Second)
 	now := at
 	var calls atomic.Int32
 	mock := locationTransport(func(*http.Request) (int, string) {
@@ -104,7 +104,7 @@ func TestLocationExpiryAndRestart(t *testing.T) {
 	c.locations.client.Transport = mock
 	c.locations.now = func() time.Time { return now }
 	b := login(t, c, testPassword)
-	expiry := time.Date(2027, 2, 28, 10, 11, 12, 0, time.UTC)
+	expiry := at.Add(30 * 24 * time.Hour)
 	now = expiry.Add(-time.Second)
 	require.Len(t, locationsFor(t, b, "180.137.131.73", "2606:4700:1234:abff::2"), 2)
 	require.EqualValues(t, 2, calls.Load())
@@ -114,7 +114,7 @@ func TestLocationExpiryAndRestart(t *testing.T) {
 	require.Len(t, locationsFor(t, b, "180.137.131.73"), 1)
 	require.EqualValues(t, 5, calls.Load())
 	now = now.Add(25 * time.Hour)
-	c.locations.sweep()
+	require.NoError(t, c.locations.sweep(now))
 	require.NoError(t, c.db.View(func(tx *bolt.Tx) error {
 		bucket := tx.Bucket(locationBucket)
 		require.Nil(t, bucket.Get([]byte("2606:4700:1234:ab00::/56")))
@@ -127,7 +127,7 @@ func TestLocationFailuresAndQuota(t *testing.T) {
 	c, _ := setup(t)
 	defer c.Close()
 	b := login(t, c, testPassword)
-	now := time.Date(2026, 2, 1, 23, 59, 30, 0, time.UTC)
+	now := time.Now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour - 30*time.Second)
 	c.locations.now = func() time.Time { return now }
 	var calls atomic.Int32
 	c.locations.client.Transport = locationTransport(func(*http.Request) (int, string) {

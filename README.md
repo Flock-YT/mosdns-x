@@ -1,5 +1,8 @@
 # mosdns-x · Flock-YT 维护版
 
+> [!WARNING]
+> **⚠️ v2026.12.31.2 破坏性更新**　升级前请停机备份，为每个实例准备独立可写的 `state_dir`。Compose 用户需新增 `/config/runtime-data` 可写挂载。三个插件迁移后不再更新旧 JSON。请先阅读[升级与回滚步骤](CHANGELOG.md#v202612312)。
+
 [![CI](https://github.com/Flock-YT/mosdns-x/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Flock-YT/mosdns-x/actions/workflows/test.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
@@ -26,6 +29,12 @@
 
 </details>
 
+## 运行方式与数据管理
+
+- 直接使用[纯 DNS 示例](docs/dns-only.yaml)启动，无需管理员账号。在已有面板配置顶层加入 `mode: dns_only` 并重启，可以保留用户鉴权、可信反向代理和查询统计，同时关闭管理端口。详见[切换与鉴权](docs/dns-only.md)。
+- 两种模式默认保存[运行日志](docs/runtime-logs.md)。可在面板按时间、级别、插件或关键词检索。独立的 `runtime-data/settings.yaml` 控制入库和保留策略，默认 7 天、64 MiB。主配置可以只读。
+- 新查询明细按用户、服务和精确域名建立索引，旧分段仍可查询。三个插件支持[增量持久化和旧快照迁移](docs/plugin-state.md)。
+
 ## 与上游主分支的区别
 
 本仓库由 Flock-YT 独立维护。下表以 [pmkol/mosdns-x 主分支](https://github.com/pmkol/mosdns-x/tree/main) 的共同基线 [v26.05.25 · 10d52d1](https://github.com/pmkol/mosdns-x/tree/10d52d14255b97f73ff90e5d68705f240b20d071) 为准。维护版从 v1.2.7 之后采用[日历版本（CalVer）](docs/release.md)，按北京时间标记为 `vYYYY.MM.DD`，同日第二版起追加 `.2`、`.3` 等序号。历史版本和命令 `mosdns` 保持不变。
@@ -45,7 +54,7 @@
 
 v1.2.7 在「运行概览」和「排行榜」中新增「最频繁的上游」，按请求次数排序，显示失败率和成功请求的平均延迟。上游统计从升级后开始，随查询明细保留和清除。
 
-从 v1.2.6 起，查看查询日志或安全监控时，面板会自动显示[公网 IP 归属地](docs/console.md#ip-locations)。从 v1.2.7 起，还可在「解析详情」中点击小眼睛查看返回地址的归属地。仅在四个月的网段缓存未命中时，服务端将公网客户端 IP 或点击的公网返回 IP 发给 IP2Location.io。私网地址不外查，DNS 解析不依赖此服务。
+从 v1.2.6 起，查看查询日志或安全监控时，面板会自动显示[公网 IP 归属地](docs/console.md#ip-locations)。从 v1.2.7 起，还可在「解析详情」中点击小眼睛查看返回地址的归属地。默认使用 IP2Location.io 免密钥接口，网段结果最多缓存 30 天。管理员可在 Web UI [配置其他 HTTPS 接口](docs/location-provider.md)，通过字段映射或 JavaScript 处理请求和响应。自定义接口默认不缓存，失败时不回退。私网地址不外查，DNS 解析不依赖此服务。
 
 ## 快速部署
 
@@ -87,18 +96,18 @@ cp docs/console.yaml private.yaml
 [Docker Hub](https://hub.docker.com/r/flockyt/mosdns-x) 和 [GHCR](https://github.com/Flock-YT/mosdns-x/pkgs/container/mosdns-x) 提供相同的 Linux amd64、arm64 镜像。可直接下载正式版并检查版本。
 
 ```sh
-docker pull flockyt/mosdns-x:v1.2.7
-docker run --rm flockyt/mosdns-x:v1.2.7 version
+docker pull flockyt/mosdns-x:v2026.12.31.2
+docker run --rm flockyt/mosdns-x:v2026.12.31.2 version
 ```
 
-也可使用 `ghcr.io/flock-yt/mosdns-x:v1.2.7`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
+也可使用 `ghcr.io/flock-yt/mosdns-x:v2026.12.31.2`。`docker pull flockyt/mosdns-x` 会下载最高正式版。生产环境建议固定完整版本号，方便回滚。
 
 ### Linux Docker Compose
 
-在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v1.2.7 镜像。
+在源码根目录按[容器部署步骤](docs/deployment.md#docker)准备 `runtime/config.yaml`、证书、私钥和数据目录，然后执行以下命令。以下示例使用 v2026.12.31.2 镜像。
 
 ```sh
-export MOSDNS_IMAGE=flockyt/mosdns-x:v1.2.7
+export MOSDNS_IMAGE=flockyt/mosdns-x:v2026.12.31.2
 docker compose pull mosdns
 docker compose run --rm --pull never mosdns hash-password
 # 将完整输出填入 runtime/config.yaml 的 console.password_hash

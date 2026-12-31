@@ -345,7 +345,7 @@ func TestIncompatibleStoreIsNotReinitialized(t *testing.T) {
 	for _, version := range []string{"v1", "v2"} {
 		t.Run(version, func(t *testing.T) {
 			dir := t.TempDir()
-			db, created, err := openDB(dir)
+			db, created, err := openControlDB(dir, true)
 			require.NoError(t, err)
 			require.True(t, created)
 			require.NoError(t, db.Update(func(tx *bolt.Tx) error {

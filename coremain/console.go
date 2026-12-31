@@ -163,16 +163,16 @@ func (l *ServerListenerConfig) validateConsoleListener(prefix, base string, pane
 		}
 	} else {
 		if l.Protocol == "http" {
-			return fmt.Errorf("%s: console requires reverse_proxy for http", prefix)
+			return fmt.Errorf("%s: HTTP DNS requires reverse_proxy", prefix)
 		}
 		if l.consoleNetwork() == "" {
 			return fmt.Errorf("%s: unknown listener protocol %q", prefix, l.Protocol)
 		}
 		if l.protocolName() != "TCP" && l.protocolName() != "UDP" && (l.Cert == "" || l.Key == "") {
-			return fmt.Errorf("%s: console requires cert and key", prefix)
+			return fmt.Errorf("%s: encrypted DNS requires cert and key", prefix)
 		}
 	}
-	if l.isDoH() && l.URLPath != "" && strings.TrimSuffix(l.URLPath, "/") != base {
+	if l.isDoH() && base != "" && l.URLPath != "" && strings.TrimSuffix(l.URLPath, "/") != base {
 		return fmt.Errorf("%s: url_path must match console.public_url", prefix)
 	}
 	if l.UnixDomainSocket {
@@ -186,43 +186,73 @@ func (l *ServerListenerConfig) validateConsoleListener(prefix, base string, pane
 	return bindings.add(prefix+".addr", l, panelPort)
 }
 
+const dnsOnly = "dns_only"
+
+func (cfg *Config) tokenAuth() bool {
+	if cfg.Mode == dnsOnly && cfg.DoHTokenAuth != nil {
+		return *cfg.DoHTokenAuth
+	}
+	return cfg.Console != nil
+}
+
 // Check the merged configuration before starting any listener.
 func validateConsole(cfg *Config) (string, error) {
 	c := cfg.Console
-	if c == nil {
-		for i, s := range cfg.Servers {
-			for j, l := range s.Listeners {
-				if l != nil && l.ReverseProxy != nil {
-					return "", fmt.Errorf("servers[%d].listeners[%d].reverse_proxy requires console", i, j)
-				}
+	switch cfg.Mode {
+	case dnsOnly:
+		if cfg.API.HTTP != "" {
+			return "", errors.New("mode dns_only conflicts with api.http: remove the management listener")
+		}
+		if c == nil && cfg.tokenAuth() {
+			return "", errors.New("doh_token_auth requires console.data_dir and users provisioned in the Web UI")
+		}
+	case "":
+		if cfg.DoHTokenAuth != nil {
+			return "", errors.New("doh_token_auth is only valid in mode dns_only")
+		}
+	default:
+		return "", fmt.Errorf("unknown mode %q: omit mode or use dns_only", cfg.Mode)
+	}
+
+	var panelPort uint16
+	var err error
+	sockets := make(socketPaths)
+	if c != nil {
+		if c.DataDir == "" {
+			c.DataDir = "console-data"
+		}
+		if cfg.StateDir != "" && sameLocation(c.DataDir, cfg.StateDir) {
+			return "", errors.New("state_dir and console.data_dir must be separate directories")
+		}
+		if cfg.Mode != dnsOnly {
+			if c.Listen == "" && !c.UnixDomainSocket {
+				c.Listen = "127.0.0.1:9090"
+			}
+			if panelPort, err = c.panelPort(sockets); err != nil {
+				return "", err
+			}
+			if cfg.API.HTTP != "" && loopbackPort(cfg.API.HTTP) == 0 {
+				return "", errors.New("console requires api.http to be disabled or bound to a loopback IP")
 			}
 		}
-		return "", nil
-	}
-	if c.Listen == "" && !c.UnixDomainSocket {
-		c.Listen = "127.0.0.1:9090"
-	}
-	if c.DataDir == "" {
-		c.DataDir = "console-data"
-	}
-	sockets := make(socketPaths)
-	panelPort, err := c.panelPort(sockets)
-	if err != nil {
-		return "", err
-	}
-	if cfg.API.HTTP != "" && loopbackPort(cfg.API.HTTP) == 0 {
-		return "", errors.New("console requires api.http to be disabled or bound to a loopback IP")
 	}
 	hasDoH := false
-	for _, s := range cfg.Servers {
-		for _, l := range s.Listeners {
-			if l != nil && l.isDoH() {
-				hasDoH = true
+	for i, s := range cfg.Servers {
+		for j, l := range s.Listeners {
+			if l == nil {
+				return "", fmt.Errorf("servers[%d].listeners[%d]: empty listener", i, j)
 			}
+			if cfg.Mode != dnsOnly && c == nil && l.ReverseProxy != nil {
+				return "", fmt.Errorf("servers[%d].listeners[%d].reverse_proxy requires console or mode dns_only", i, j)
+			}
+			hasDoH = hasDoH || l.isDoH()
 		}
 	}
+	if cfg.Mode != dnsOnly && c == nil {
+		return "", nil // preserve existing standalone DNS behavior
+	}
 	base := ""
-	if hasDoH || c.PublicURL != "" {
+	if c != nil && ((hasDoH && cfg.tokenAuth()) || c.PublicURL != "") {
 		base, err = c.validatePublicURL(panelPort)
 		if err != nil {
 			return "", err
@@ -234,6 +264,11 @@ func validateConsole(cfg *Config) (string, error) {
 			prefix := fmt.Sprintf("servers[%d].listeners[%d]", i, j)
 			if err := l.validateConsoleListener(prefix, base, panelPort, sockets, bindings); err != nil {
 				return "", err
+			}
+			if cfg.Mode == dnsOnly && l.isDoH() && base == "" && l.URLPath != "" {
+				if !strings.HasPrefix(l.URLPath, "/") || path.Clean(l.URLPath) != l.URLPath || strings.ContainsAny(l.URLPath, "?#%") {
+					return "", fmt.Errorf("%s: invalid url_path", prefix)
+				}
 			}
 		}
 	}
@@ -320,6 +355,7 @@ func (m *Mosdns) openConsole(cfg *ConsoleConfig, servers []ServerConfig, catalog
 		return err
 	}
 	m.console = c
+	c.SetRuntimeHistory(m.history)
 	var listener net.Listener
 	if cfg.UnixDomainSocket {
 		listener, err = reverseproxy.ListenUnix(context.Background(), cfg.Listen)

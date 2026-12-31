@@ -453,3 +453,52 @@ test('answer lookups are per click, retryable and canceled on close', async t =>
   await retry
   assert.equal(b.label.value, '')
 })
+
+test('location provider changes invalidate labels, reject in-flight responses and isolate sessions', async t => {
+  const { customSource, sourceChanged, useAnswerLocation, useLocations } = await loadDashboard('../src/locations.ts')
+  const ip = '8.8.8.8'
+  const old = session.value
+  session.value = { csrf: 'test', locationSource: 'builtin' }
+  const requests = []
+  t.mock.method(globalThis, 'fetch', (path, options) => {
+    const pending = Promise.withResolvers()
+    requests.push({...pending, signal: options.signal})
+    return pending.promise
+  })
+  const response = (label, source, revision) => Response.json({[ip]:label}, {headers:{
+    'X-Location-Source':source, 'X-Location-Revision':String(revision),
+  }})
+  const scope = effectScope()
+  t.after(() => { scope.stop(); session.value = old })
+  const labels = scope.run(() => useLocations(() => [ip]))
+  const answer = scope.run(() => useAnswerLocation(ip))
+  assert.equal(customSource.value, false)
+  requests[0].resolve(response('Built-in','builtin',0))
+  await new Promise(setImmediate)
+  assert.equal(labels.value[ip], 'Built-in')
+  const late = answer.toggle()
+  sourceChanged(true)
+  assert.deepEqual(labels.value, {})
+  assert.ok(requests[1].signal.aborted)
+  requests[1].resolve(response('stale','builtin',0))
+  await late
+  assert.equal(answer.label.value, '')
+  assert.equal(customSource.value, true)
+  const fresh = answer.toggle()
+  requests[2].resolve(response('Provider A','custom',1))
+  await fresh
+  assert.equal(answer.label.value, 'Provider A')
+  const second = scope.run(() => useLocations(() => [ip]))
+  requests[3].resolve(response('Provider B','custom',2))
+  await new Promise(setImmediate)
+  assert.deepEqual(second.value, {[ip]:'Provider B'})
+  assert.equal(answer.label.value, '')
+  const last = answer.toggle()
+  requests[4].resolve(response('Built-in','builtin',3))
+  await last
+  assert.equal(customSource.value, false)
+  assert.equal(answer.label.value, 'Built-in')
+  assert.deepEqual(second.value, {})
+  session.value = null
+  assert.equal(answer.label.value, '')
+})

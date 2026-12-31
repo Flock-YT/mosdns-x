@@ -2,6 +2,7 @@
 !go.mod
 !go.sum
 !LICENSE
+!docs/location-licenses.txt
 !main.go
 !constant/**/*.go
 !coremain/**/*.go

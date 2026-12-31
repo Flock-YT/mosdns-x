@@ -1,17 +1,15 @@
 package ipapi_tag
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go.uber.org/zap"
-	"io"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/pmkol/mosdns-x/pkg/pluginstate"
+	"go.uber.org/zap"
 )
 
 type persistedCache struct {
@@ -29,142 +27,122 @@ type persistedEntry struct {
 	RefreshRemainingNS int64  `json:"refresh_remaining_ns"`
 }
 
-func (p *plugin) enablePersistence() {
-	exe, err := os.Executable()
-	if err != nil {
-		p.persistenceFailure(err)
-		return
-	}
-	tag := p.Tag()
-	var b strings.Builder
-	for _, r := range tag {
-		if b.Len() >= 64 {
-			break
-		}
-		if r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	base := strings.Trim(b.String(), "_-")
-	if base == "" {
-		base = "plugin"
-	}
-	p.path = filepath.Join(filepath.Dir(exe), "ipapi_tag_cache", fmt.Sprintf("ipapi_tag_%s_%x.json", base, sha256.Sum256([]byte(tag))))
-	if err := p.restore(); err != nil {
-		p.persistenceFailure(err)
-	}
-	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
-		t := time.NewTicker(10 * time.Minute)
-		defer t.Stop()
-		for {
-			select {
-			case <-p.ctx.Done():
-				return
-			case <-t.C:
-				p.save()
-			}
-		}
-	}()
+func (k cacheKey) diskKey() string { return k.kind + ":" + k.prefix.String() }
+
+type storedTag struct {
+	Tag                  string
+	RefreshAt, ExpiresAt time.Time
 }
-func (p *plugin) persistenceFailure(err error) {
-	p.mu.Lock()
-	p.cache.Clean(func(cacheKey, cacheEntry) bool { return true })
-	p.mu.Unlock()
-	p.L().Warn("ipapi tag cache persistence failed", zap.Error(err))
-}
-func (p *plugin) save() {
-	if p.path == "" {
-		return
-	}
-	now := time.Now()
-	snap := persistedCache{1, p.Tag(), p.configID, now, []persistedEntry{}}
-	p.mu.Lock()
-	p.cache.Clean(func(k cacheKey, e cacheEntry) bool {
-		if now.Before(e.expiresAt) {
-			snap.Entries = append(snap.Entries, persistedEntry{k.kind, k.prefix.String(), e.tag, int64(e.expiresAt.Sub(now)), max(0, int64(e.refreshAt.Sub(now)))})
+
+func (p *plugin) enablePersistence(store *pluginstate.Store, size int) {
+	table, err := store.Bind(PluginType, p.Tag(), pluginstate.Fingerprint(p.configID, p.timeout, size), func() ([]pluginstate.Row, error) {
+		path, err := pluginstate.LegacyPath("ipapi_tag_cache", PluginType, p.Tag())
+		if err != nil {
+			return nil, err
 		}
-		return false
+		return p.migrate(path)
 	})
-	p.mu.Unlock()
-	if err := writeJSONAtomically(p.path, &snap); err != nil {
-		p.persistenceFailure(err)
-	}
-}
-func writeJSONAtomically(path string, snap *persistedCache) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".ipapi-cache-*")
 	if err != nil {
-		return err
+		p.L().Warn("IP tag cache migration or storage unavailable", zap.Error(err))
 	}
-	defer os.Remove(f.Name())
-	defer f.Close()
-	if err := json.NewEncoder(f).Encode(snap); err != nil {
-		return err
+	if table == nil {
+		return
 	}
-	if err := f.Sync(); err != nil {
-		return err
+	if err := p.restore(table); err != nil {
+		p.L().Warn("IP tag cache restore incomplete", zap.Error(err))
 	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	return syncPersistenceDirectory(dir)
+	pluginstate.Periodic(p.ctx, &p.wg, p.save)
 }
-func (p *plugin) restore() error {
-	if err := os.MkdirAll(filepath.Dir(p.path), 0755); err != nil {
-		return err
+
+func parseKey(kind, raw string) (cacheKey, error) {
+	prefix, err := netip.ParsePrefix(raw)
+	if err != nil || prefix != prefix.Masked() || prefix.Addr().Is4In6() || prefix.String() != raw ||
+		kind != "ip" && kind != "ecs" || kind == "ip" && prefix.Bits() != prefix.Addr().BitLen() || kind == "ecs" && prefix.Bits() < 24 {
+		return cacheKey{}, errors.New("invalid source prefix")
 	}
-	f, err := os.Open(p.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	dec := json.NewDecoder(f)
-	dec.DisallowUnknownFields()
+	return cacheKey{kind, prefix}, nil
+}
+
+func (p *plugin) migrate(path string) ([]pluginstate.Row, error) {
 	var snap persistedCache
-	if err := dec.Decode(&snap); err != nil {
-		return err
-	}
-	if dec.Decode(new(any)) != io.EOF {
-		return errors.New("multiple JSON values")
-	}
-	if snap.Version != 1 || snap.PluginTag != p.Tag() || snap.ConfigFingerprint != p.configID || snap.SavedAt.IsZero() {
-		return errors.New("incompatible cache snapshot")
+	if err := pluginstate.ReadLegacy(path, &snap); err != nil {
+		return nil, err
 	}
 	now := time.Now()
-	elapsed := max(now.Sub(snap.SavedAt), 0)
+	if snap.Version != 1 || snap.PluginTag != p.Tag() || snap.ConfigFingerprint != p.configID || snap.SavedAt.IsZero() || snap.SavedAt.After(now) {
+		return nil, errors.New("incompatible IP tag cache snapshot")
+	}
+	elapsed := now.Sub(snap.SavedAt)
+	var rows []pluginstate.Row
 	seen := map[cacheKey]bool{}
 	for _, r := range snap.Entries {
-		prefix, err := netip.ParsePrefix(r.Prefix)
-		if err != nil || prefix != prefix.Masked() || prefix.Addr().Is4In6() {
-			return errors.New("invalid source prefix")
+		k, err := parseKey(r.Kind, r.Prefix)
+		if err != nil {
+			return nil, err
 		}
-		if r.Kind != "ip" && r.Kind != "ecs" || r.Kind == "ip" && prefix.Bits() != prefix.Addr().BitLen() || r.Kind == "ecs" && prefix.Bits() < 24 {
-			return errors.New("invalid source prefix")
-		}
-		k := cacheKey{r.Kind, prefix}
 		if seen[k] || r.Tag == "" || r.TTLRemainingNS <= 0 || r.RefreshRemainingNS < 0 || r.RefreshRemainingNS > r.TTLRemainingNS {
-			return errors.New("invalid cache record")
+			return nil, errors.New("invalid IP tag record")
 		}
 		seen[k] = true
 		ttl := min(time.Duration(r.TTLRemainingNS)-elapsed, p.timeout)
 		if ttl <= 0 {
 			continue
 		}
-		p.generation++
-		p.cache.Add(k, cacheEntry{r.Tag, now.Add(min(time.Duration(r.RefreshRemainingNS)-elapsed, ttl)), now.Add(ttl), p.generation})
+		row, err := pluginstate.Encode(k.diskKey(), storedTag{r.Tag, now.Add(min(time.Duration(r.RefreshRemainingNS)-elapsed, ttl)), now.Add(ttl)})
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
 	}
-	return nil
+	return rows, nil
+}
+
+func (p *plugin) restore(table *pluginstate.Table) error {
+	p.journal = pluginstate.NewJournal[cacheKey, cacheEntry](table)
+	now := time.Now()
+	var invalid int
+	err := table.Read(func(key string, data []byte) error {
+		kind, raw, _ := strings.Cut(key, ":")
+		k, err := parseKey(kind, raw)
+		if err != nil {
+			invalid++
+			return nil
+		}
+		p.journal.Loaded(k)
+		var r storedTag
+		if json.Unmarshal(data, &r) != nil || r.Tag == "" || r.RefreshAt.IsZero() || r.RefreshAt.After(r.ExpiresAt) || r.ExpiresAt.Sub(now) > p.timeout {
+			invalid++
+			p.journal.Removed(k)
+			return nil
+		}
+		if !r.ExpiresAt.After(now) {
+			p.journal.Removed(k)
+			return nil
+		}
+		p.generation++
+		p.cache.Add(k, cacheEntry{r.Tag, r.RefreshAt, r.ExpiresAt, p.generation})
+		return nil
+	})
+	if invalid > 0 {
+		return errors.Join(err, fmt.Errorf("ignored %d invalid IP tags", invalid))
+	}
+	return err
+}
+func (p *plugin) save() {
+	if p.journal == nil {
+		return
+	}
+	now := time.Now()
+	p.mu.Lock()
+	p.cache.Clean(func(_ cacheKey, e cacheEntry) bool { return !now.Before(e.expiresAt) })
+	p.mu.Unlock()
+	err := p.journal.Flush(&p.mu, func(k cacheKey) cacheEntry { e, _ := p.cache.Peek(k); return e }, func(k cacheKey, e cacheEntry, present bool) (pluginstate.Row, error) {
+		if !present {
+			return pluginstate.Row{Key: k.diskKey()}, nil
+		}
+		return pluginstate.Encode(k.diskKey(), storedTag{e.tag, e.refreshAt, e.expiresAt})
+	})
+	if err != nil {
+		p.L().Warn("IP tag cache persistence failed", zap.Error(err))
+	}
 }

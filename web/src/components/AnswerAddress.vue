@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Eye, EyeOff, LoaderCircle } from '@lucide/vue'
-import { useAnswerLocation } from '../locations'
+import { customSource, useAnswerLocation } from '../locations'
 
 const props = defineProps<{ ip: string }>()
 const { pending, label, unavailable, toggle } = useAnswerLocation(props.ip)
@@ -9,7 +9,7 @@ const { pending, label, unavailable, toggle } = useAnswerLocation(props.ip)
   <div class="answer">
     <div class="address">
       <code>{{ ip }}</code>
-      <button type="button" :title="label ? '收起归属地' : '查询归属地 · IP2Location.io'"
+      <button type="button" :title="label ? '收起归属地' : customSource ? '查询归属地 · 自定义 API' : '查询归属地 · IP2Location.io'"
               :aria-label="(label ? '收起' : '查询') + ip + ' 的归属地'"
               :aria-expanded="!!label" :aria-busy="pending" @click="toggle">
         <LoaderCircle v-if="pending" class="spin" :size="15"/>
@@ -17,7 +17,12 @@ const { pending, label, unavailable, toggle } = useAnswerLocation(props.ip)
         <Eye v-else :size="16"/>
       </button>
     </div>
-    <small role="status">{{ label || (unavailable ? '暂无归属地，可点击重试' : '') }}</small>
+    <small role="status" v-if="label || unavailable">
+      <template v-if="label">{{ label }} · <span v-if="customSource">自定义 API</span>
+        <a v-else href="https://www.ip2location.io" target="_blank" rel="noopener noreferrer">IP2Location.io</a>
+      </template>
+      <template v-else>暂无归属地，可点击重试</template>
+    </small>
   </div>
 </template>
 <style scoped>

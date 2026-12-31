@@ -1,0 +1,24 @@
+# 无需控制台。仅监听本机，按部署环境选择上游和端口。
+mode: dns_only
+state_dir: ./runtime-data
+
+plugins:
+  - tag: upstream
+    type: fast_forward
+    args:
+      upstream:
+        - addr: https://8.8.8.8/dns-query
+  - tag: resolve
+    type: sequence
+    args:
+      exec:
+        - _default_cache
+        - upstream
+
+servers:
+  - exec: resolve
+    listeners:
+      - protocol: udp
+        addr: 127.0.0.1:5533
+      - protocol: tcp
+        addr: 127.0.0.1:5533

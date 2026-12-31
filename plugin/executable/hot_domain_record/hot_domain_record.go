@@ -16,6 +16,7 @@ import (
 	"github.com/pmkol/mosdns-x/coremain"
 	"github.com/pmkol/mosdns-x/pkg/dnsutils"
 	"github.com/pmkol/mosdns-x/pkg/executable_seq"
+	"github.com/pmkol/mosdns-x/pkg/pluginstate"
 	"github.com/pmkol/mosdns-x/pkg/query_context"
 )
 
@@ -47,6 +48,7 @@ type plugin struct {
 	stop                 chan struct{}
 	once                 sync.Once
 	path, state          string
+	journal              *pluginstate.Journal[string, domainRecord]
 }
 
 func Init(bp *coremain.BP, v any) (coremain.Plugin, error) {
@@ -141,7 +143,10 @@ func (p *plugin) Exec(ctx context.Context, q *query_context.Context, next execut
 func (p *plugin) observe(name string, client netip.Addr, ecs netip.Prefix, latency time.Duration, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.observed = true
+	if !p.observed {
+		p.observed = true
+		p.journal.Changed(observedKey)
+	}
 	e := p.entries[name]
 	var r *domainRecord
 	if e != nil {
@@ -178,11 +183,13 @@ func (p *plugin) observe(name string, client netip.Addr, ecs netip.Prefix, laten
 	} else {
 		p.probation.MoveToBack(e)
 	}
+	p.journal.Changed(name)
 	p.enforceCapacity()
 }
 func (p *plugin) remove(e *list.Element) {
 	r := e.Value.(*domainRecord)
 	delete(p.entries, r.Name)
+	p.journal.Removed(r.Name)
 	if r.Protected {
 		p.protected.Remove(e)
 	} else {
@@ -195,6 +202,7 @@ func (p *plugin) enforceCapacity() {
 		r := e.Value.(*domainRecord)
 		p.protected.Remove(e)
 		r.Protected = false
+		p.journal.Changed(r.Name)
 		p.entries[r.Name] = p.probation.PushBack(r)
 	}
 	for p.probation.Len() > p.capacity/4 {

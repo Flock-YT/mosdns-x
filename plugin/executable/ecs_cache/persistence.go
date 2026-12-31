@@ -7,14 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/miekg/dns"
 	"go.uber.org/zap"
+
+	"github.com/pmkol/mosdns-x/pkg/pluginstate"
 )
 
 type ecsPersistedCache struct {
@@ -42,169 +41,169 @@ func ecsCacheConfigFingerprint() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(model)))
 }
 
-func ecsSafeCacheFileName(tag string) string {
-	var b strings.Builder
-	for _, r := range tag {
-		if b.Len() >= 64 {
-			break
-		}
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	base := strings.Trim(b.String(), "_-")
-	if base == "" {
-		base = "plugin"
-	}
-	return fmt.Sprintf("ecs_cache_%s_%x.json", base, sha256.Sum256([]byte(tag)))
+type slotID struct {
+	key  string
+	aaaa bool
 }
 
-func (p *ecsCachePlugin) enablePersistence(ctx context.Context) {
-	exe, err := os.Executable()
+func (k slotID) diskKey() string {
+	if k.aaaa {
+		return k.key + "6"
+	}
+	return k.key + "4"
+}
+
+type storedSlot struct {
+	SavedAt time.Time
+	Slot    ecsPersistedCacheSlot
+}
+
+func (p *ecsCachePlugin) evicted(key string, _ cacheEntry) {
+	p.journal.Removed(slotID{key, false})
+	p.journal.Removed(slotID{key, true})
+}
+
+func (p *ecsCachePlugin) enablePersistence(ctx context.Context, store *pluginstate.Store, size int) {
+	table, err := store.Bind(PluginType, p.Tag(), pluginstate.Fingerprint(ecsCacheConfigFingerprint(), size, p.timeout), func() ([]pluginstate.Row, error) {
+		path, err := pluginstate.LegacyPath(PluginType, PluginType, p.Tag())
+		if err != nil {
+			return nil, err
+		}
+		return p.migrate(path)
+	})
 	if err != nil {
-		p.persistenceFailure("locate executable", err)
+		p.L().Warn("ECS cache migration or storage unavailable", zap.Error(err))
+	}
+	if table == nil {
 		return
 	}
-	abs, err := filepath.Abs(exe)
-	if err != nil {
-		p.persistenceFailure("resolve executable path", err)
-		return
+	if err := p.restore(table); err != nil {
+		p.L().Warn("ECS cache restore incomplete", zap.Error(err))
 	}
-	p.path = filepath.Join(filepath.Dir(abs), PluginType, ecsSafeCacheFileName(p.Tag()))
-	if err := p.restoreCache(); err != nil {
-		p.persistenceFailure("load", err)
+	pluginstate.Periodic(ctx, &p.wg, p.save)
+}
+
+func encodeSlot(k slotID, slot *cacheSlot, now time.Time) (pluginstate.Row, error) {
+	if slot == nil {
+		return pluginstate.Row{Key: k.diskKey()}, nil
 	}
-	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
-		ticker := time.NewTicker(10 * time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				p.save()
+	value := ecsPersistedCacheSlot{slot.ecs.Family, slot.ecs.SourceNetmask, hex.EncodeToString(slot.ecs.Address), int64(slot.expiresAt.Sub(now)), max(0, int64(slot.refreshAt.Sub(now)))}
+	return pluginstate.Encode(k.diskKey(), storedSlot{now, value})
+}
+
+func (p *ecsCachePlugin) migrate(path string) ([]pluginstate.Row, error) {
+	var snap ecsPersistedCache
+	if err := pluginstate.ReadLegacy(path, &snap); err != nil {
+		return nil, err
+	}
+	now := p.now()
+	if snap.Version != 1 || snap.PluginTag != p.Tag() || snap.ConfigFingerprint != ecsCacheConfigFingerprint() || snap.SavedAt.IsZero() || snap.SavedAt.After(now) {
+		return nil, errors.New("incompatible ECS cache snapshot")
+	}
+	var rows []pluginstate.Row
+	seen := map[string]bool{}
+	for _, rec := range snap.Entries {
+		if strings.TrimSpace(rec.Key) == "" || seen[rec.Key] || rec.A == nil && rec.AAAA == nil {
+			return nil, errors.New("invalid ECS cache record")
+		}
+		seen[rec.Key] = true
+		for i, r := range []*ecsPersistedCacheSlot{rec.A, rec.AAAA} {
+			slot, err := p.restoreECSSlot(r, now, now.Sub(snap.SavedAt))
+			if err != nil {
+				return nil, err
+			}
+			if slot != nil {
+				row, err := encodeSlot(slotID{rec.Key, i == 1}, slot, now)
+				if err != nil {
+					return nil, err
+				}
+				rows = append(rows, row)
 			}
 		}
-	}()
+	}
+	return rows, nil
 }
 
-func (p *ecsCachePlugin) persistenceFailure(operation string, err error) {
-	p.mu.Lock()
-	p.cache.Clean(func(string, cacheEntry) bool { return true })
-	p.mu.Unlock()
-	p.L().Warn("ECS cache persistence failed; continuing with an empty cache", zap.String("operation", operation), zap.Error(err))
-}
-func snapshotECSSlot(slot *cacheSlot, now time.Time) *ecsPersistedCacheSlot {
-	if slot == nil || !now.Before(slot.expiresAt) {
+func (p *ecsCachePlugin) restore(table *pluginstate.Table) error {
+	p.journal = pluginstate.NewJournal[slotID, *cacheSlot](table)
+	now := p.now()
+	var invalid int
+	err := table.Read(func(key string, data []byte) error {
+		if len(key) < 2 || (key[len(key)-1] != '4' && key[len(key)-1] != '6') {
+			invalid++
+			return nil
+		}
+		k := slotID{key[:len(key)-1], key[len(key)-1] == '6'}
+		p.journal.Loaded(k)
+		var r storedSlot
+		if json.Unmarshal(data, &r) != nil || r.SavedAt.IsZero() || r.SavedAt.After(now) {
+			p.journal.Removed(k)
+			invalid++
+			return nil
+		}
+		slot, err := p.restoreECSSlot(&r.Slot, now, now.Sub(r.SavedAt))
+		if err != nil || slot == nil {
+			p.journal.Removed(k)
+			if err != nil {
+				invalid++
+			}
+			return nil
+		}
+		entry, _ := p.cache.Peek(k.key)
+		if k.aaaa {
+			entry.aaaa = slot
+		} else {
+			entry.a = slot
+		}
+		p.cache.Add(k.key, entry)
 		return nil
+	})
+	if invalid > 0 {
+		return errors.Join(err, fmt.Errorf("ignored %d invalid ECS slots", invalid))
 	}
-	return &ecsPersistedCacheSlot{slot.ecs.Family, slot.ecs.SourceNetmask, hex.EncodeToString(slot.ecs.Address), int64(slot.expiresAt.Sub(now)), max(0, int64(slot.refreshAt.Sub(now)))}
+	return err
 }
+
 func (p *ecsCachePlugin) save() {
-	if p.path == "" {
+	if p.journal == nil {
 		return
 	}
 	now := p.now()
-	snapshot := ecsPersistedCache{1, p.Tag(), ecsCacheConfigFingerprint(), now, []ecsPersistedEntry{}}
 	p.mu.Lock()
 	p.cache.Clean(func(key string, e cacheEntry) bool {
-		rec := ecsPersistedEntry{key, snapshotECSSlot(e.a, now), snapshotECSSlot(e.aaaa, now)}
-		if rec.A != nil || rec.AAAA != nil {
-			snapshot.Entries = append(snapshot.Entries, rec)
+		changed := false
+		if e.a != nil && !now.Before(e.a.expiresAt) {
+			e.a = nil
+			changed = true
+			p.journal.Removed(slotID{key, false})
+		}
+		if e.aaaa != nil && !now.Before(e.aaaa.expiresAt) {
+			e.aaaa = nil
+			changed = true
+			p.journal.Removed(slotID{key, true})
+		}
+		if e.a == nil && e.aaaa == nil {
+			return true
+		}
+		if changed {
+			p.cache.Replace(key, e)
 		}
 		return false
 	})
 	p.mu.Unlock()
-	if err := writeECSJSONAtomically(p.path, &snapshot); err != nil {
-		p.persistenceFailure("save", err)
-	}
-}
-func writeECSJSONAtomically(path string, s *ecsPersistedCache) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".ecs-cache-*")
+	err := p.journal.Flush(&p.mu, func(k slotID) *cacheSlot {
+		e, _ := p.cache.Peek(k.key)
+		if k.aaaa {
+			return e.aaaa
+		}
+		return e.a
+	}, func(k slotID, slot *cacheSlot, _ bool) (pluginstate.Row, error) {
+		return encodeSlot(k, slot, now)
+	})
 	if err != nil {
-		return err
+		p.L().Warn("ECS cache persistence failed", zap.Error(err))
 	}
-	defer os.Remove(tmp.Name())
-	defer tmp.Close()
-	if err := json.NewEncoder(tmp).Encode(s); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	return syncECSPersistenceDirectory(dir)
 }
-
-func (p *ecsCachePlugin) restoreCache() error {
-	if err := os.MkdirAll(filepath.Dir(p.path), 0755); err != nil {
-		return err
-	}
-	f, err := os.Open(p.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	dec := json.NewDecoder(f)
-	dec.DisallowUnknownFields()
-	var snap ecsPersistedCache
-	if err := dec.Decode(&snap); err != nil {
-		return err
-	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		return errors.New("invalid trailing JSON")
-	}
-	if snap.Version != 1 {
-		return errors.New("unsupported cache format version")
-	}
-	if snap.PluginTag != p.Tag() {
-		return errors.New("cache plugin tag does not match")
-	}
-	if snap.ConfigFingerprint != ecsCacheConfigFingerprint() {
-		return errors.New("cache configuration fingerprint does not match")
-	}
-	if snap.SavedAt.IsZero() {
-		return errors.New("invalid cache snapshot time")
-	}
-	now := p.now()
-	elapsed := max(now.Sub(snap.SavedAt), 0)
-	seen := map[string]bool{}
-	for _, rec := range snap.Entries {
-		if strings.TrimSpace(rec.Key) == "" || seen[rec.Key] || rec.A == nil && rec.AAAA == nil {
-			return errors.New("invalid cache record")
-		}
-		seen[rec.Key] = true
-		a, err := p.restoreECSSlot(rec.A, now, elapsed)
-		if err != nil {
-			return err
-		}
-		aaaa, err := p.restoreECSSlot(rec.AAAA, now, elapsed)
-		if err != nil {
-			return err
-		}
-		if a != nil || aaaa != nil {
-			p.cache.Add(rec.Key, cacheEntry{a, aaaa})
-		}
-	}
-	return nil
-}
-
 func (p *ecsCachePlugin) restoreECSSlot(s *ecsPersistedCacheSlot, now time.Time, elapsed time.Duration) (*cacheSlot, error) {
 	if s == nil {
 		return nil, nil

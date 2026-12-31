@@ -20,7 +20,8 @@ TARGETS = (
 VARIANTS = {"amd64": "GOAMD64", "arm": "GOARM", "mipsle": "GOMIPS", "mips64le": "GOMIPS64"}
 FILES = ("README.md", "LICENSE", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md",
          "docs/console.md", "docs/console.yaml", "docs/deployment.md", "docs/release.md",
-         "compose.yaml")
+         "docs/dns-only.md", "docs/dns-only.yaml", "docs/runtime-logs.md", "docs/plugin-state.md",
+         "docs/location-provider.md", "docs/location-licenses.txt", "compose.yaml")
 CONSTANT = "github.com/pmkol/mosdns-x/constant"
 
 

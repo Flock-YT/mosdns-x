@@ -15,6 +15,7 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /usr/share/zoneinfo /usr/share/zoneinfo
 COPY --from=build /out/mosdns /usr/local/bin/mosdns
 COPY LICENSE /licenses/LICENSE
+COPY docs/location-licenses.txt /licenses/location-licenses.txt
 COPY web/static/web-licenses.md.gz /licenses/web-licenses.md.gz
 WORKDIR /config
 USER 10001:10001

@@ -32,9 +32,21 @@ let users = ['张三','李四','王小明','陈晨','林夕','赵六'].map((name
 }))
 const tokens = new Map(users.map(user=>[user.id,'preview-'+user.id]))
 let serial = users.length
+let locationSettings = {custom:false, hasSecret:false}
 let settings = {logDays:7, statsDays:30, logEnabled:true}
 let statsSince = 0
 let logsSince = 0
+let historySettings = {enabled:true,retentionDays:7,maxSizeMiB:64}
+let historyVersion = 1
+let runtimeHistory = [
+  [33, 'WARN', 'forward', 'upstream err'], [840, 'INFO', 'core', 'file reloaded'],
+  [960, 'ERROR', 'cache', 'lookup cache'], [1879, 'INFO', 'core', 'starting server'],
+  [1880, 'INFO', 'forward', 'loading plugin'], [1881, 'INFO', 'core', 'starting web console'],
+].map(([ago,level,component,message])=>({time:(start-ago)*1000,level,component,message}))
+function runtimeStatus() {
+  return {settings:{...historySettings}, active:{...historySettings}, version:String(historyVersion),
+    bytes:runtimeHistory.length ? 32768 : 0,oldest:runtimeHistory.at(-1)?.time || 0,dropped:0}
+}
 const entries = [
   ['管理员登录','控制台',7],['修改保留策略','明细 7 天，汇总 30 天',1800],['停用用户','赵六',1850],
   ['添加用户','李四',29000],['初始化控制台','创建空白名单',547200],
@@ -207,7 +219,40 @@ export async function api(path,method='GET',body={}) {
   }
   if(route==='ip-locations')return Object.fromEntries(body.ips.map(ip=>[ip,ip.includes(':')?
     '🇯🇵-Tokyo-Tokyo-Example Network':'🇨🇳-Guangxi Zhuangzu-Baise-China Telecom']))
+  if(route==='settings/runtime-logs'){
+    if(method==='PUT'){
+      if(body.version!==String(historyVersion))throw Error('settings.yaml 已被修改，请重新载入后再保存')
+      const {enabled,retentionDays,maxSizeMiB}=body
+      historySettings={enabled,retentionDays,maxSizeMiB}
+      historyVersion++
+    }
+    return runtimeStatus()
+  }
+  if(route==='runtime-logs'){
+    const p = new URLSearchParams(search)
+    const items = runtimeHistory.filter(row =>
+      (!p.get('level')||row.level===p.get('level')) &&
+      (!p.get('component')||row.component===p.get('component')) &&
+      (!p.get('from') || row.time >= Number(p.get('from'))*1000) &&
+      (!p.get('to') || row.time < Number(p.get('to'))*1000) &&
+      row.message.includes((p.get('q') || '').toLowerCase()))
+    return {items,status:runtimeStatus(),nextCursor:''}
+  }
+  if(route==='runtime-logs/clear'){
+    if(!body.confirm)throw Error('请确认清空运行日志')
+    runtimeHistory=[]
+    return {}
+  }
   if(route==='audit')return {entries:[...entries]}
+  if(route==='settings/locations'){
+    if(method==='PUT'){
+      const {secret,keepSecret,...fields} = body
+      locationSettings = {...fields,hasSecret:!!(secret||keepSecret)}
+    }
+    return structuredClone(locationSettings)
+  }
+  if(route==='settings/locations/clear')return {}
+  if(route==='settings/locations/test')return {label:'离线示例 · 浙江-杭州'}
   if(route==='settings/login'){
     if(method==='PUT'){
       genericLogin.value=body.generic

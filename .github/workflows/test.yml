@@ -58,6 +58,7 @@ jobs:
           go vet ./...
           go test ./...
           go test -race ./coremain ./pkg/console ./pkg/dnsstats ./pkg/reverseproxy ./pkg/server ./pkg/server/http_handler
+          go test -race ./mlog ./pkg/runtimehistory ./pkg/pluginstate ./plugin/executable/ecs_cache ./plugin/executable/ipapi_tag ./plugin/executable/hot_domain_record
       - name: Test Docker and Compose
         run: |
           docker compose config -q

@@ -36,6 +36,14 @@ func (e protocolEcho) ServeDNS(_ context.Context, q *dns.Msg, meta *C.RequestMet
 }
 
 func TestTransportRoundTrip(t *testing.T) {
+	testTransportRoundTrip(t, false)
+}
+
+func TestDNSOnlyDirectDoH(t *testing.T) {
+	testTransportRoundTrip(t, true)
+}
+
+func testTransportRoundTrip(t *testing.T, anonymous bool) {
 	cert, err := utils.GenerateCertificate("dns.test")
 	if err != nil {
 		t.Fatal(err)
@@ -54,9 +62,12 @@ func TestTransportRoundTrip(t *testing.T) {
 		{"doh", C.ProtocolH2, "h2"},
 		{"doh3", C.ProtocolH3, "h3"},
 	} {
+		if anonymous && tc.scheme != "doh" && tc.scheme != "doh3" {
+			continue
+		}
 		t.Run(tc.scheme, func(t *testing.T) {
 			handler := protocolEcho{t}
-			h, err := H.NewHandler(H.HandlerOpts{DNSHandler: handler, Path: "/dns-query"})
+			h, err := H.NewHandler(H.HandlerOpts{DNSHandler: handler, Path: "/dns-query", Anonymous: anonymous})
 			if err != nil {
 				t.Fatal(err)
 			}

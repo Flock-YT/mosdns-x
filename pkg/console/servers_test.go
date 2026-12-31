@@ -53,6 +53,16 @@ func TestMultiServerAPI(t *testing.T) {
 		require.NoError(t, json.Unmarshal(b.send(t, "GET", "logs"+params+suffix+"&domain=test&type=A&rcode=NOERROR", "", 200).Body.Bytes(), &rows))
 		require.Len(t, rows.Items, want)
 	}
+	var light dnsstats.Summary
+	require.NoError(t, json.Unmarshal(b.send(t, "GET", "summary"+params+"&view=users", "", 200).Body.Bytes(), &light))
+	require.Equal(t, []dnsstats.Count{{Name: "u", Count: 1}}, light.Users)
+	require.Empty(t, light.Domains)
+	require.Empty(t, light.Upstreams)
+	var status dnsstats.Summary
+	require.NoError(t, json.Unmarshal(b.send(t, "GET", "summary"+params+"&view=storage", "", 200).Body.Bytes(), &status))
+	require.Equal(t, light.Storage.Bytes, status.Storage.Bytes)
+	require.Positive(t, status.Storage.Bytes)
+	require.Empty(t, status.Users)
 	var ips dnsstats.ClientIPPage
 	require.NoError(t, json.Unmarshal(b.send(t, "GET", "security/non-doh-ips"+params+"&serverId=two", "", 200).Body.Bytes(), &ips))
 	require.Equal(t, []dnsstats.ClientIPRow{{ServerID: "two", IP: "10.0.0.1", Requests: 1}}, ips.Items)

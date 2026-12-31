@@ -33,18 +33,26 @@ type retentionWriter struct {
 	now           func() time.Time
 }
 
-func newRetentionWriter(path string, retention time.Duration) (*retentionWriter, error) {
+func retentionPath(path string, retention time.Duration) (string, error) {
 	if retention <= 0 {
-		return nil, errors.New("log retention must be positive")
+		return "", errors.New("log retention must be positive")
 	}
 	switch path {
 	case "", "stdout", "stderr", "/dev/stdout", "/dev/stderr":
-		return nil, errors.New("log.storge_time requires log.file to be a regular local file path")
+		return "", errors.New("log.storge_time requires log.file to be a regular local file path")
 	}
 	if strings.Contains(path, "://") {
-		return nil, errors.New("log.storge_time requires log.file to be a regular local file path")
+		return "", errors.New("log.storge_time requires log.file to be a regular local file path")
 	}
 	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return abs, nil
+}
+
+func newRetentionWriter(path string, retention time.Duration) (*retentionWriter, error) {
+	abs, err := retentionPath(path, retention)
 	if err != nil {
 		return nil, err
 	}

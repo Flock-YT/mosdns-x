@@ -42,6 +42,11 @@ type ConsoleConfig struct {
 }
 
 type Config struct {
+	// DNS-only mode is opt-in. Without an explicit override, retaining
+	// the console section also retains its per-request DoH authorization.
+	Mode          string                             `yaml:"mode,omitempty"`
+	DoHTokenAuth  *bool                              `yaml:"doh_token_auth,omitempty"`
+	StateDir      string                             `yaml:"state_dir,omitempty"`
 	Console       *ConsoleConfig                     `yaml:"console"`
 	Log           mlog.LogConfig                     `yaml:"log"`
 	Include       []string                           `yaml:"include"`

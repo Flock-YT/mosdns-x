@@ -16,6 +16,7 @@ import (
 	"github.com/pmkol/mosdns-x/pkg/dnsutils"
 	"github.com/pmkol/mosdns-x/pkg/executable_seq"
 	"github.com/pmkol/mosdns-x/pkg/lru"
+	"github.com/pmkol/mosdns-x/pkg/pluginstate"
 	"github.com/pmkol/mosdns-x/pkg/query_context"
 )
 
@@ -62,7 +63,7 @@ type ecsCachePlugin struct {
 	wg        sync.WaitGroup
 	closeOnce sync.Once
 	closed    bool
-	path      string
+	journal   *pluginstate.Journal[slotID, *cacheSlot]
 }
 
 func Init(bp *coremain.BP, v any) (coremain.Plugin, error) {
@@ -71,8 +72,11 @@ func Init(bp *coremain.BP, v any) (coremain.Plugin, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &ecsCachePlugin{BP: bp, cache: lru.NewLRU[string, cacheEntry](args.Size, nil), timeout: time.Duration(args.CacheTimeout) * time.Minute, now: time.Now, cancel: cancel}
-	p.enablePersistence(ctx)
+	p := &ecsCachePlugin{BP: bp, timeout: time.Duration(args.CacheTimeout) * time.Minute, now: time.Now, cancel: cancel}
+	p.cache = lru.NewLRU[string, cacheEntry](args.Size, p.evicted)
+	if bp.M() != nil && bp.M().PluginState() != nil {
+		p.enablePersistence(ctx, bp.M().PluginState(), args.Size)
+	}
 	return p, nil
 }
 func (p *ecsCachePlugin) Close() error {
@@ -151,6 +155,7 @@ func (p *ecsCachePlugin) lookup(key string, aaaa bool, ecs *dns.EDNS0_SUBNET) *d
 	}
 	if *slot != nil && !now.Before((*slot).expiresAt) {
 		*slot = nil
+		p.journal.Removed(slotID{key, aaaa})
 		if entry.a == nil && entry.aaaa == nil {
 			p.cache.Del(key)
 		} else {
@@ -160,6 +165,7 @@ func (p *ecsCachePlugin) lookup(key string, aaaa bool, ecs *dns.EDNS0_SUBNET) *d
 	if ecs != nil && (*slot == nil || !now.Before((*slot).refreshAt)) {
 		*slot = &cacheSlot{ecs: ecs, refreshAt: now.Add(p.timeout - p.timeout/20), expiresAt: now.Add(p.timeout)}
 		p.cache.Add(key, entry)
+		p.journal.Changed(slotID{key, aaaa})
 	}
 	if *slot == nil {
 		return nil

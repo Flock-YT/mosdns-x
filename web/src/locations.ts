@@ -1,9 +1,52 @@
 import { onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { api } from './api'
+import { api, session } from './api'
+
+export const customSource = ref(false)
+export const locationRevision = ref(0)
+const channel = typeof window !== 'undefined' && window.BroadcastChannel
+  ? new window.BroadcastChannel('mosdns-location-source') : undefined
+
+let serverRevision: number | undefined
+
+function invalidate(custom: boolean, revision?: number) {
+  serverRevision = revision
+  customSource.value = custom
+  locationRevision.value++
+}
+watch(session, value => invalidate(value?.locationSource === 'custom'), { immediate: true, flush: 'sync' })
+if (channel) channel.onmessage = e => {
+  if (typeof e.data === 'boolean') invalidate(e.data)
+}
+export function sourceChanged(custom: boolean) {
+  invalidate(custom)
+  channel?.postMessage(custom)
+}
+
+// A change made in another browser may not trigger BroadcastChannel. Accept
+// the first result from the new source and invalidate every older label.
+async function lookup(ips: string[], signal: AbortSignal) {
+  const revision = locationRevision.value
+  let headers: Headers | undefined
+  const result = await api<Record<string, string>>('ip-locations', 'POST', {ips}, signal, h => { headers = h })
+  if (signal.aborted || revision !== locationRevision.value) return
+  const source = headers?.get('X-Location-Source')
+  if (source) {
+    const custom = source === 'custom'
+    const generation = Number(headers!.get('X-Location-Revision') || 0)
+    if (serverRevision !== undefined && generation < serverRevision) return
+    if (custom !== customSource.value || (serverRevision !== undefined && generation !== serverRevision)) {
+      invalidate(custom, generation)
+    } else {
+      serverRevision = generation
+    }
+  }
+  return { result, accepted: locationRevision.value }
+}
 
 // Only public client IPs are looked up automatically. AnswerAddress handles explicit clicks.
 export function useLocations(addresses: () => string[] | undefined) {
   const locations = shallowRef<Record<string, string>>({})
+  watch(locationRevision, () => { locations.value = {} }, { flush: 'sync' })
   watch(addresses, async (values, _, cleanup) => {
     locations.value = {}
     if (!values?.length) return
@@ -11,8 +54,8 @@ export function useLocations(addresses: () => string[] | undefined) {
     cleanup(() => controller.abort())
     try {
       const ips = [...new Set(values)]
-      const result = await api<Record<string, string>>('ip-locations', 'POST', {ips}, controller.signal)
-      if (!controller.signal.aborted) locations.value = result
+      const data = await lookup(ips, controller.signal)
+      if (data?.accepted === locationRevision.value && !controller.signal.aborted) locations.value = data.result
     } catch {
       // The list remains usable even when the optional lookup is unavailable.
     }
@@ -28,6 +71,12 @@ export function useAnswerLocation(ip: string) {
   const unavailable = ref(false)
   let controller: AbortController | undefined
   onScopeDispose(() => controller?.abort())
+  watch(locationRevision, () => {
+    controller?.abort()
+    controller = undefined
+    label.value = ''
+    pending.value = unavailable.value = false
+  }, { flush: 'sync' })
 
   async function toggle() {
     if (pending.value) return
@@ -37,15 +86,20 @@ export function useAnswerLocation(ip: string) {
     }
     pending.value = true
     unavailable.value = false
-    controller = new AbortController()
+    const current = controller = new AbortController()
     try {
-      const result = await api<Record<string, string>>('ip-locations', 'POST', { ips: [ip] }, controller.signal)
-      if (!controller.signal.aborted) label.value = result[ip] || ''
+      const data = await lookup([ip], current.signal)
+      if (data?.accepted === locationRevision.value) {
+        label.value = data.result[ip] || ''
+        unavailable.value = !label.value
+      }
     } catch {
       // A failed lookup leaves the DNS answer visible and can be retried.
     } finally {
-      unavailable.value = !label.value
-      pending.value = false
+      if (current === controller) {
+        unavailable.value = !label.value
+        pending.value = false
+      }
     }
   }
   return { pending, label, unavailable, toggle }

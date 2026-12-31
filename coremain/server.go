@@ -105,9 +105,21 @@ func (m *Mosdns) startServerListener(cfg *ServerListenerConfig, dnsHandler lifec
 		ReverseProxy: cfg.ReverseProxy,
 		Logger:       m.logger,
 	}
-	if m.console != nil && dnsHandler.doh {
-		httpOpts.Path = m.consolePath
-		httpOpts.Access = consoleAccess{m.console, dnsHandler.serverID}
+	if dnsHandler.doh && (m.dnsOnly || m.console != nil) {
+		if m.consolePath != "" {
+			httpOpts.Path = m.consolePath
+		} else if httpOpts.Path == "" {
+			httpOpts.Path = "/dns-query"
+		}
+		httpOpts.Anonymous = m.dnsOnly && !m.tokenAuth
+		if m.console != nil {
+			access := consoleAccess{m.console, dnsHandler.serverID}
+			if httpOpts.Anonymous {
+				httpOpts.Counters = access
+			} else {
+				httpOpts.Access = access
+			}
+		}
 	}
 	httpHandler, err := H.NewHandler(httpOpts)
 	if err != nil {
@@ -269,7 +281,7 @@ func (h lifecycleHandler) ServeDNSWithFinalizer(ctx context.Context, msg *dns.Ms
 	if h.m.console == nil {
 		return resolve(nil)
 	}
-	if h.doh && (meta == nil || meta.GetUserID() == "" || len(msg.Question) != 1) {
+	if h.doh && (meta == nil || (h.m.tokenAuth && meta.GetUserID() == "") || len(msg.Question) != 1) {
 		return nil, errors.New("missing authorized DNS question")
 	}
 	// Preserve the ordinary handler's FORMERR for empty questions. Count

@@ -76,7 +76,7 @@ onBeforeUnmount(()=>pending?.abort())
         <option v-if="selectedUser&&!userMap.has(selectedUser)" :value="selectedUser">{{ userName(selectedUser) }}</option>
         <option v-for="c of users" :key="c.id" :value="c.id">{{ c.name }}</option>
       </select>
-      <input v-if="!selectedDomain" v-model="domain" aria-label="域名" type="search" placeholder="域名关键词" class="domain" maxlength="255"/>
+      <input v-if="!selectedDomain" v-model="domain" aria-label="域名" type="search" placeholder="域名关键词或 =完整域名" title="以 = 开头可精确匹配，例如 =example.org" class="domain" maxlength="256"/>
       <input v-model="type" type="search" aria-label="查询类型" placeholder="类型，如 A" list="qtypes" maxlength="16" />
       <datalist id="qtypes"><option v-for="t in ['A','AAAA','HTTPS','PTR','TXT','NS','MX','CNAME','SRV']" :key="t">{{ t }}</option></datalist>
       <input v-model="code" type="search" aria-label="响应码" placeholder="响应码" list="rcodes" maxlength="24" />

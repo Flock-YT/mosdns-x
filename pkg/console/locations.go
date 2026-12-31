@@ -8,13 +8,10 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
-
-	bolt "go.etcd.io/bbolt"
-	"golang.org/x/sync/singleflight"
 
 	"github.com/pmkol/mosdns-x/pkg/dnsstats"
 )
@@ -23,8 +20,6 @@ const (
 	locationPath        = "ip-locations"
 	locationConcurrency = 4
 )
-
-var locationBucket = []byte("ip-locations-v1")
 
 // Exclude the remaining special-purpose protocol assignments as well as
 // non-public clients. The statistics index keeps its existing policy.
@@ -74,112 +69,39 @@ func withLocationIPs(page dnsstats.ClientIPPage) any {
 	}{page, ips}
 }
 
-type locationCache struct {
-	db        *bolt.DB
-	now       func() time.Time
-	client    http.Client
-	slots     chan struct{}
-	pending   singleflight.Group
-	retryAt   atomic.Int64
-	nextSweep atomic.Int64
-}
-
-func (l *locationCache) init(db *bolt.DB) {
-	l.db = db
-	l.now = time.Now
-	l.slots = make(chan struct{}, locationConcurrency)
-	l.client = http.Client{
-		Timeout:       3 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-}
-
-type locationRecord struct {
-	Label   string
-	Expires int64
-}
-
-// Clamp to the last day if the target month does not have this day.
-func locationExpiry(now time.Time) time.Time {
-	now = now.UTC()
-	end := time.Date(now.Year(), now.Month()+5, 0, 0, 0, 0, 0, time.UTC)
-	return now.AddDate(0, 4, min(0, end.Day()-now.Day()))
-}
-
-func (l *locationCache) cached(key string) string {
-	var record locationRecord
-	err := l.db.View(func(tx *bolt.Tx) error {
-		if b := tx.Bucket(locationBucket); b != nil {
-			if data := b.Get([]byte(key)); data != nil {
-				return json.Unmarshal(data, &record)
+func (c *Console) lookupLocation(ctx context.Context, s *locationSource, key string, ip netip.Addr) string {
+	l := &c.locations
+	value, _, _ := s.pending.Do(key, func() (any, error) {
+		if s.blocked || s != l.source.Load() {
+			return "", nil
+		}
+		if s.ttl() > 0 {
+			if label := l.cached(key); label != "" {
+				return label, nil
 			}
-		}
-		return nil
-	})
-	if err != nil || record.Expires <= l.now().UnixMilli() {
-		return ""
-	}
-	return record.Label
-}
-
-// Sweep on use at most once a day. A dormant console does no background I/O.
-// Expiration on reads is independent of the last sweep.
-func (l *locationCache) sweep() {
-	now, next := l.now(), l.nextSweep.Load()
-	if now.Unix() < next || !l.nextSweep.CompareAndSwap(next, now.Add(24*time.Hour).Unix()) {
-		return
-	}
-	_ = l.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(locationBucket)
-		if b == nil {
-			return nil
-		}
-		var expired [][]byte
-		if err := b.ForEach(func(key, value []byte) error {
-			var record locationRecord
-			if json.Unmarshal(value, &record) != nil || record.Expires <= now.UnixMilli() {
-				expired = append(expired, slices.Clone(key))
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		for _, key := range expired {
-			if err := b.Delete(key); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func (l *locationCache) lookup(ctx context.Context, key string, ip netip.Addr) string {
-	value, _, _ := l.pending.Do(key, func() (any, error) {
-		if label := l.cached(key); label != "" {
-			return label, nil
 		}
 		select {
 		case l.slots <- struct{}{}:
 			defer func() { <-l.slots }()
 		case <-ctx.Done():
 			return "", nil
-		}
-		if ctx.Err() != nil || l.now().Unix() < l.retryAt.Load() {
+		case <-s.ctx.Done():
 			return "", nil
 		}
-		// A started lookup can serve several viewers, even if the first
-		// changes pages. The HTTP client enforces its own short timeout.
-		label := l.fetch(context.WithoutCancel(ctx), ip)
+		started := l.now()
+		if ctx.Err() != nil || started.Unix() < s.retryAt.Load() || s != l.source.Load() {
+			return "", nil
+		}
+		// Shared, already-started requests are canceled on service shutdown,
+		// not when the first of several viewers leaves the page.
+		var label string
+		if s.settings.Custom {
+			label, _ = c.fetchCustom(s.ctx, s, ip)
+		} else {
+			label = l.fetch(s.ctx, s, ip)
+		}
 		if label != "" {
-			data, _ := json.Marshal(locationRecord{label, locationExpiry(l.now()).UnixMilli()})
-			// A failed cache write must not hide a successful lookup.
-			_ = l.db.Update(func(tx *bolt.Tx) error {
-				b, err := tx.CreateBucketIfNotExists(locationBucket)
-				if err != nil {
-					return err
-				}
-				return b.Put([]byte(key), data)
-			})
+			l.put(s, key, label, started)
 		}
 		return label, nil
 	})
@@ -211,7 +133,7 @@ func (v locationResponse) label() string {
 	return strings.Join(parts, "-")
 }
 
-func (l *locationCache) fetch(ctx context.Context, ip netip.Addr) string {
+func (l *locationCache) fetch(ctx context.Context, s *locationSource, ip netip.Addr) string {
 	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.ip2location.io/?format=json&ip="+url.QueryEscape(ip.String()), nil)
 	if err != nil {
 		return ""
@@ -222,18 +144,22 @@ func (l *locationCache) fetch(ctx context.Context, ip netip.Addr) string {
 	}
 	defer resp.Body.Close()
 	var data locationResponse
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
-	valid := err == nil && json.Unmarshal(body, &data) == nil
+	body, err := io.ReadAll(io.LimitReader(resp.Body, (16<<10)+1))
+	valid := err == nil && len(body) <= 16<<10 && json.Unmarshal(body, &data) == nil
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusPaymentRequired ||
 		(data.Error != nil && (data.Error.Code == 10006 || data.Error.Code == 10007)) {
 		// Keyless quotas reset at midnight UTC. Local hits stay available.
-		l.retryAt.Store(l.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).Unix())
+		s.retryAt.Store(l.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).Unix())
 		return ""
 	}
 	if resp.StatusCode != http.StatusOK || !valid || data.Error != nil {
 		return ""
 	}
-	return data.label()
+	label := data.label()
+	if len(label) > 512 || strings.ContainsAny(label, "\x00\r\n") {
+		return ""
+	}
+	return label
 }
 
 func (c *Console) lookupLocations(r *request) (any, error) {
@@ -251,6 +177,9 @@ func (c *Console) lookupLocations(r *request) (any, error) {
 		rows  []string
 		label string
 	}
+	src := c.locations.source.Load()
+	r.w.Header().Set("X-Location-Source", src.name())
+	r.w.Header().Set("X-Location-Revision", strconv.FormatUint(src.revision, 10))
 	groups := make(map[string]*group)
 	for _, raw := range input.IPs {
 		ip := locationIP(raw)
@@ -262,6 +191,9 @@ func (c *Console) lookupLocations(r *request) (any, error) {
 			bits = 24
 		}
 		key := netip.PrefixFrom(ip, bits).Masked().String()
+		if src.settings.Custom {
+			key = ip.String()
+		}
 		if groups[key] == nil {
 			groups[key] = &group{ip: ip}
 		}
@@ -271,14 +203,17 @@ func (c *Console) lookupLocations(r *request) (any, error) {
 	if len(groups) == 0 {
 		return result, nil
 	}
-	c.locations.sweep()
+
 	ctx, cancel := context.WithTimeout(r.Context(), 18*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
 	for key, g := range groups {
-		wg.Go(func() { g.label = c.locations.lookup(ctx, key, g.ip) })
+		wg.Go(func() { g.label = c.lookupLocation(ctx, src, key, g.ip) })
 	}
 	wg.Wait()
+	if src != c.locations.source.Load() {
+		return result, nil
+	}
 	for _, g := range groups {
 		if g.label != "" {
 			for _, raw := range g.rows {

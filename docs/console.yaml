@@ -1,5 +1,8 @@
 # 直连示例，复制后替换域名、端口、证书及密钥路径。按实际部署调整 upstream。
 # 如需让代理独立管理证书，请看 docs/console.md 中的「可信反向代理」。
+# 首次在面板设置用户后，保留 console 和 DNS 监听并取消 mode 的注释，只提供 DNS 服务。
+# mode: dns_only
+# state_dir: ./runtime-data
 log:
   level: info
 

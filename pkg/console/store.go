@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/pmkol/mosdns-x/pkg/dnsstats"
+	"github.com/pmkol/mosdns-x/pkg/runtimehistory"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -84,6 +85,7 @@ type Listener struct {
 }
 
 type Console struct {
+	history          *runtimehistory.Store
 	locations        locationCache
 	admin            administrator
 	db               *bolt.DB
@@ -105,14 +107,19 @@ func randomToken() string {
 	return base64.RawURLEncoding.EncodeToString(b[:])
 }
 
-func openDB(dir string) (*bolt.DB, bool, error) {
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, false, err
+func openControlDB(dir string, allowCreate bool) (*bolt.DB, bool, error) {
+	if allowCreate {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, false, err
+		}
 	}
 	path := filepath.Join(dir, "console.db")
 	info, err := os.Lstat(path)
 	create := errors.Is(err, os.ErrNotExist)
 	if create {
+		if !allowCreate {
+			return nil, false, errors.New("console.db missing: check console.data_dir or initialize users and collection settings in the Web UI before switching to dns_only")
+		}
 		// A missing database alongside existing data may mean a broken mount.
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -302,7 +309,24 @@ func OpenWithServers(dir, publicURL string, credentials Credentials, servers []S
 	if err != nil {
 		return nil, err
 	}
-	db, created, err := openDB(dir)
+	c, err := openState(dir, true)
+	if err != nil {
+		return nil, err
+	}
+	c.admin, c.publicURL = admin, strings.TrimSuffix(publicURL, "/")
+	c.listeners, c.servers = listeners, slices.Clone(servers)
+	c.routes()
+	return c, nil
+}
+
+// OpenDNS reuses a provisioned allowlist and statistics policy. It never
+// provisions an empty database, loads secrets or installs management routes.
+func OpenDNS(dir string) (*Console, error) {
+	return openState(dir, false)
+}
+
+func openState(dir string, panel bool) (*Console, error) {
+	db, created, err := openControlDB(dir, panel)
 	if err != nil {
 		return nil, err
 	}
@@ -324,23 +348,24 @@ func OpenWithServers(dir, publicURL string, credentials Credentials, servers []S
 		return nil, err
 	}
 	// A lost encryption key must not interrupt digest-based DNS access.
-	tokenCipher, err := loadTokenCipher(dir, cfg.Users)
-	if err != nil && !errors.Is(err, errTokenKey) {
-		db.Close()
-		return nil, err
+	var tokenCipher cipher.AEAD
+	if panel {
+		tokenCipher, err = loadTokenCipher(dir, cfg.Users, db)
+		if err != nil && !errors.Is(err, errTokenKey) {
+			db.Close()
+			return nil, err
+		}
 	}
 	stats, err := dnsstats.Open(filepath.Join(dir, statisticsDir), cfg.Settings)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	c := &Console{
-		admin: admin, db: db, stats: stats, tokenCipher: tokenCipher,
-		publicURL: strings.TrimSuffix(publicURL, "/"), listeners: listeners, servers: slices.Clone(servers),
+	c := &Console{db: db, stats: stats, tokenCipher: tokenCipher}
+	if err := c.locations.init(db, panel); err != nil {
+		return nil, errors.Join(err, stats.Close(), db.Close())
 	}
-	c.locations.init(db)
 	c.current.Store(s)
-	c.routes()
 	return c, nil
 }
 
@@ -355,7 +380,8 @@ func (c *Console) Close() error {
 	if !maps.Equal(cfg.Users, s.Users) {
 		err = saveConfig(c.db, cfg, "", "")
 	}
-	return errors.Join(err, c.db.Close(), c.stats.Close())
+	c.locations.close()
+	return errors.Join(err, c.stats.Close(), c.db.Close())
 }
 
 // Authorize checks the exact, case-sensitive encoding of the supplied token.

@@ -4,7 +4,9 @@ import { Check, CircleAlert, Database, Link2, Trash2, CalendarClock, HardDrive, 
 import { api, session, errorText, type LoginSettings, type Settings } from '../api'
 import { settings, loginSettings, summary, notify, hasDoH, serverName } from '../state'
 import { listenerLabel, size } from '../format'
+import LocationSettings from '../components/LocationSettings.vue'
 import DialogBox from '../components/DialogBox.vue'
+import RuntimeSettings from '../components/RuntimeSettings.vue'
 import ClearDataDialog, { clearLabels, type ClearTarget } from '../components/ClearDataDialog.vue'
 
 const lanHTTP = computed(() => session.value?.listeners.some(l => l.service === 'panel' && l.panelMode === 'lan'))
@@ -92,6 +94,7 @@ async function submit(){
           </div>
         </div>
       </form>
+      <RuntimeSettings />
       <section class="panel stack">
         <div class="split">
           <div class="row"><span class="tile"><PanelsTopLeft/></span><h2 id="login-style">登录页伪装</h2></div>
@@ -108,6 +111,7 @@ async function submit(){
       </section>
     </div>
     <div class="stack">
+      <LocationSettings />
       <section class="panel stack">
         <div class="split">
           <div class="row"><span class="tile mint"><Link2/></span><h2>服务监听</h2></div>

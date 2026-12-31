@@ -50,6 +50,12 @@ var nopLogger = zap.NewNop()
 type Access interface {
 	Authorize(token string) (string, bool)
 	Seen(id, token string)
+	Counters
+}
+
+// Counters records only anonymous outcomes. This keeps collection independent
+// of whether the endpoint requires a user credential.
+type Counters interface {
 	Rejected()
 	Malformed()
 }
@@ -62,6 +68,10 @@ type HandlerOpts struct {
 	// will ignore the request path.
 	Path   string
 	Access Access
+	// Anonymous explicitly selects a strict, tokenless DNS-only endpoint.
+	// The zero value preserves the legacy handler and its header behavior.
+	Anonymous bool
+	Counters  Counters
 
 	// ReverseProxy enables HTTP from a trusted proxy on a protected listener.
 	// The listener validates the policy against its transport before serving.
@@ -80,10 +90,16 @@ func (opts *HandlerOpts) Init() error {
 	if opts.DNSHandler == nil {
 		return errors.New("nil dns handler")
 	}
-	if opts.ReverseProxy != nil && opts.Access == nil {
+	if opts.Access != nil {
+		if opts.Anonymous {
+			return errors.New("cannot combine anonymous DNS and token authentication")
+		}
+		opts.Counters = opts.Access
+	}
+	if opts.ReverseProxy != nil && !opts.strict() {
 		return errors.New("DNS reverse proxy requires access control")
 	}
-	if opts.Access != nil && (opts.Path == "" || strings.HasSuffix(opts.Path, "/")) {
+	if opts.strict() && (opts.Path == "" || strings.HasSuffix(opts.Path, "/") && !(opts.Anonymous && opts.Path == "/")) {
 		return errors.New("protected DNS requires a base path without a trailing slash")
 	}
 	if opts.Logger == nil {
@@ -91,6 +107,8 @@ func (opts *HandlerOpts) Init() error {
 	}
 	return nil
 }
+
+func (opts *HandlerOpts) strict() bool { return opts.Access != nil || opts.Anonymous }
 
 type Handler struct {
 	opts HandlerOpts
@@ -105,7 +123,7 @@ func NewHandler(opts HandlerOpts) (*Handler, error) {
 
 func (h *Handler) warnErr(req Request, err error) {
 	// RequestURI includes credentials and, for GET, the DNS question.
-	if h.opts.Access != nil {
+	if h.opts.strict() {
 		h.opts.Logger.Warn("protected DNS request failed")
 		return
 	}
@@ -148,29 +166,35 @@ func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
 	tlsInfo := req.TLS()
 	proxy := h.opts.ReverseProxy
 	var token string
-	if access != nil {
+	if h.opts.strict() {
 		w.Header().Set("Cache-Control", "private, no-store")
 		secure := tlsInfo != nil
 		if proxy != nil {
-			// Check the actual peer before using any forwarded metadata.
 			ip, trusted := proxy.Check(req.GetRemoteAddr(), req.Header(), h.opts.SrcIPHeader)
 			secure = tlsInfo == nil && trusted
 			meta.SetClientAddr(ip)
 		}
 		u := req.URL()
-		var ok bool
-		token, ok = strings.CutPrefix(u.Path, h.opts.Path+"/")
-		var id string
-		if ok && secure && u.RawPath == "" && u.EscapedPath() == u.Path &&
-			token != "" && !strings.Contains(token, "/") {
-			id, ok = access.Authorize(token)
+		allowed := secure && u.RawPath == "" && u.EscapedPath() == u.Path
+		if access == nil {
+			allowed = allowed && u.Path == h.opts.Path
+		} else {
+			var id string
+			var ok bool
+			token, ok = strings.CutPrefix(u.Path, h.opts.Path+"/")
+			if allowed && ok && token != "" && !strings.Contains(token, "/") {
+				id, ok = access.Authorize(token)
+			}
+			allowed = ok && id != ""
+			meta.SetUserID(id)
 		}
-		if !ok || id == "" {
-			access.Rejected()
+		if !allowed {
+			if h.opts.Counters != nil {
+				h.opts.Counters.Rejected()
+			}
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		meta.SetUserID(id)
 	} else if len(h.opts.Path) != 0 && req.URL().Path != h.opts.Path {
 		w.WriteHeader(http.StatusNotFound)
 		w.Write([]byte("invalid request path"))
@@ -189,8 +213,8 @@ func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
 
 	m, err := h.readQuery(w, req)
 	if err != nil {
-		if access != nil {
-			access.Malformed()
+		if h.opts.Counters != nil {
+			h.opts.Counters.Malformed()
 		} else {
 			h.warnErr(req, err)
 		}
@@ -203,7 +227,7 @@ func (h *Handler) ServeHTTP(w ResponseWriter, req Request) {
 }
 
 func (h *Handler) setDirectMetadata(req Request, tlsInfo *TlsInfo, meta *C.RequestMeta) {
-	if h.opts.Access != nil {
+	if h.opts.strict() {
 		// Do not let an authenticated user spoof IP-based plugin rules.
 		if peer, err := netip.ParseAddrPort(req.GetRemoteAddr()); err == nil {
 			meta.SetClientAddr(peer.Addr())
@@ -297,7 +321,7 @@ func (h *Handler) readQuery(w ResponseWriter, req Request) (*dns.Msg, error) {
 		w.WriteHeader(http.StatusRequestEntityTooLarge)
 		return nil, errors.New("DNS message too large")
 	}
-	if h.opts.Access != nil && !completeQuestion(b) {
+	if h.opts.strict() && !completeQuestion(b) {
 		w.WriteHeader(http.StatusBadRequest)
 		return nil, errors.New("expected a single complete DNS question")
 	}
@@ -306,7 +330,7 @@ func (h *Handler) readQuery(w ResponseWriter, req Request) (*dns.Msg, error) {
 		w.Write([]byte("invalid request message"))
 		return nil, err
 	}
-	if h.opts.Access != nil && (m.Response || m.Opcode != dns.OpcodeQuery || len(m.Question) != 1) {
+	if h.opts.strict() && (m.Response || m.Opcode != dns.OpcodeQuery || len(m.Question) != 1) {
 		w.WriteHeader(http.StatusBadRequest)
 		return nil, errors.New("expected a single DNS question")
 	}
@@ -345,7 +369,7 @@ func (h *Handler) answer(w ResponseWriter, req Request, m *dns.Msg, meta *C.Requ
 	defer buf.Release()
 
 	w.Header().Set("Content-Type", "application/dns-message")
-	if h.opts.Access == nil {
+	if !h.opts.strict() {
 		w.Header().Set("Cache-Control", fmt.Sprintf("max-age=%d", dnsutils.GetMinimalTTL(r)))
 	}
 	w.WriteHeader(http.StatusOK)
